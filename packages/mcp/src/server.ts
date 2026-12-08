@@ -2,6 +2,9 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { relative } from "node:path";
 import * as z from "zod";
 import { byteLen, formatMemories, htmlToMarkdown, truncateBytes } from "@sieve/core";
+import { EVENT_BODY_BYTES, recordEvent } from "./session/events";
+import { redact } from "./session/redact";
+import { describeEvent, latestSession, summarizeSession } from "./session/summary";
 import { getStats, recordSavings } from "./db/client";
 import { formatHits, indexContent, readSource, search } from "./db/fts";
 import { recallMemories, upsertMemory } from "./db/memory";
@@ -92,9 +95,51 @@ export function createSieveServer(project: Project): McpServer {
       instructions:
         "Prefer sieve_discover + one sieve_execute script over many separate tool calls: loop, filter and aggregate " +
         "inside the script and print only the answer. Large outputs are indexed automatically; query them with sieve_search. " +
-        "Save durable facts (decisions, conventions, gotchas) with sieve_remember and check sieve_recall before re-investigating.",
+        "Save durable facts (decisions, conventions, gotchas) with sieve_remember and check sieve_recall before re-investigating. " +
+        "At the start of a session, sieve_resume summarizes the previous one.",
     },
   );
+
+  // Journal every sieve tool call under the client's session: Claude Code sends its session id in _meta, so these rows
+  // join the ones its hooks record; other clients get one session per connection.
+  const connectionSession = `mcp-${crypto.randomUUID()}`;
+  const sessionOf = (ctx: unknown) => {
+    const id = (ctx as { mcpReq?: { _meta?: Record<string, unknown> } } | undefined)?.mcpReq?._meta?.["claudecode/sessionId"];
+    return typeof id === "string" && id ? { id, agent: "claude-code" as const } : { id: connectionSession, agent: "mcp" as const };
+  };
+  const journalKeys: Record<string, (a: Record<string, any>) => string> = {
+    sieve_discover: (a) => a.query,
+    sieve_execute: (a) => executionLabel(a.language, a.code, a.intent),
+    sieve_batch: (a) => a.commands.join("; "),
+    sieve_index: (a) => a.url ?? a.path ?? a.label ?? "text",
+    sieve_search: (a) => toQueries(a).join(" | "),
+    sieve_stats: () => "",
+    sieve_remember: (a) => a.key,
+    sieve_recall: (a) => a.query ?? "(recent)",
+  };
+  const register = server.registerTool.bind(server);
+  server.registerTool = ((name: string, config: unknown, cb: (args: any, ctx: any) => Promise<any>) =>
+    register(name, config as never, (async (args: any, ctx: any) => {
+      const result = await cb(args, ctx);
+      const keyOf = journalKeys[name];
+      if (keyOf) {
+        try {
+          const session = sessionOf(ctx);
+          const out = (result?.content?.[0]?.text as string | undefined) ?? "";
+          recordEvent(db, {
+            sessionId: session.id,
+            root,
+            agent: session.agent,
+            kind: name === "sieve_remember" ? "memory" : "tool",
+            tool: name,
+            key: redact(String(keyOf(args) ?? "")),
+            ok: !result?.isError,
+            body: truncateBytes(redact(out), EVENT_BODY_BYTES),
+          });
+        } catch {}
+      }
+      return result;
+    }) as never)) as typeof server.registerTool;
 
   server.registerTool(
     "sieve_discover",
@@ -269,6 +314,37 @@ export function createSieveServer(project: Project): McpServer {
         formatSyncStatus(sync.status()),
       ].join("\n");
     }),
+  );
+
+  server.registerTool(
+    "sieve_resume",
+    {
+      description:
+        "Summary of a recorded session in this project: last request, open errors, changed files, decisions, memories, earlier requests and sieve calls (2 KB max). " +
+        "Defaults to the previous session; pass seq to see one event in full.",
+      inputSchema: z.object({
+        session: z.string().optional().describe('"previous" (default), "current", or a session id or prefix from a summary'),
+        seq: z.number().int().positive().optional().describe("Show one event in full"),
+      }),
+    },
+    async (args: { session?: string; seq?: number }, ctx: unknown) => {
+      if (args.seq) return text(describeEvent(db, args.seq) ?? `No event with seq ${args.seq}.`);
+      const current = sessionOf(ctx).id;
+      let target: string | null;
+      if (!args.session || args.session === "previous") target = latestSession(db, root, current);
+      else if (args.session === "current") target = current;
+      else {
+        target =
+          db
+            .query<{ session_id: string }, [string]>("SELECT session_id FROM session_events WHERE session_id LIKE ? || '%' ORDER BY seq DESC LIMIT 1")
+            .get(args.session)?.session_id ?? null;
+      }
+      const summary = target ? summarizeSession(db, target) : null;
+      return text(
+        summary ??
+          "No recorded session yet for this project. Claude Code records sessions automatically when the sieve session hooks are installed (sieve-mcp setup); other clients record their sieve tool calls.",
+      );
+    },
   );
 
   server.registerTool(

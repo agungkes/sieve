@@ -55,6 +55,25 @@ CREATE TABLE IF NOT EXISTS sync_outbox (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sync_outbox_status ON sync_outbox(status, created_at);
+-- Automatic session journal (hooks and the server's own tool calls); see src/session/.
+CREATE TABLE IF NOT EXISTS session_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  root TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  tool TEXT NOT NULL DEFAULT '',
+  key TEXT NOT NULL DEFAULT '',
+  path TEXT,
+  ok INTEGER NOT NULL DEFAULT 1,
+  exit_code INTEGER,
+  body TEXT NOT NULL DEFAULT '',
+  source_id TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_events_session ON session_events(session_id, seq);
+CREATE INDEX IF NOT EXISTS session_events_root ON session_events(root, seq);
+CREATE INDEX IF NOT EXISTS session_events_created ON session_events(created_at);
 CREATE TABLE IF NOT EXISTS sync_state (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

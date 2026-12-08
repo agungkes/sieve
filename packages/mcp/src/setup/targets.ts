@@ -16,6 +16,9 @@ export const which = (cmd: string): string | null => Bun.which(cmd, { PATH: proc
 
 export const ENTRY = fileURLToPath(new URL("../index.ts", import.meta.url));
 export const HOOK_PATH = fileURLToPath(new URL("../../hooks/pre-tool-use.ts", import.meta.url));
+export const SESSION_HOOK_PATH = fileURLToPath(new URL("../../hooks/session.ts", import.meta.url));
+/** Claude Code events the session journal listens to; no matcher means every tool. */
+export const SESSION_HOOK_EVENTS = ["PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "SessionStart"] as const;
 export const RULES_TEMPLATE = fileURLToPath(new URL("../../templates/AGENT_RULES.md", import.meta.url));
 export const SERVER_NAME = "sieve";
 export const KEY_VAR = "SIEVE_API_KEY";
@@ -116,6 +119,9 @@ export function detectAgents(project: string): Agent[] {
 export const HOOK_MATCHER = "Read|WebFetch|Bash";
 // Forward slashes work for Bun on Windows too and avoid backslash escaping in the shell Claude Code uses.
 export const hookCommand = (): string => `bun run ${JSON.stringify(HOOK_PATH.replaceAll("\\", "/"))}`;
+export const sessionHookCommand = (): string => `bun run ${JSON.stringify(SESSION_HOOK_PATH.replaceAll("\\", "/"))}`;
+export const isSieveSessionHookCommand = (command: unknown): boolean =>
+  typeof command === "string" && command.replaceAll("\\", "/").includes("/hooks/session.ts") && command.includes("sieve");
 export const isSieveHookCommand = (command: unknown): boolean =>
   typeof command === "string" && command.replaceAll("\\", "/").includes("/hooks/pre-tool-use.ts") && command.includes("sieve");
 

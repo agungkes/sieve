@@ -14,12 +14,15 @@ import {
   HOOK_MATCHER,
   hookCommand,
   isSieveHookCommand,
+  isSieveSessionHookCommand,
   KEY_VAR,
   type Mode,
   mcpEntry,
   RULES_TEMPLATE,
   type Scope,
   SERVER_NAME,
+  SESSION_HOOK_EVENTS,
+  sessionHookCommand,
   home,
   which,
 } from "./targets";
@@ -28,6 +31,8 @@ export interface Components {
   mcp: boolean;
   rules: boolean;
   hook: boolean;
+  /** Claude Code session journal hooks; defaults to on where hooks apply. */
+  session?: boolean;
 }
 
 export interface SetupOptions {
@@ -84,6 +89,19 @@ export async function applyHook(file: string): Promise<void> {
   await writeJson(file, settings);
 }
 
+/** Adds the session journal hook to each of its events, replacing sieve's earlier entry and keeping every other hook. */
+export async function applySessionHooks(file: string): Promise<void> {
+  const settings = await readJson(file);
+  const hooks = (settings.hooks ??= {}) as Record<string, HookGroup[]>;
+  for (const event of SESSION_HOOK_EVENTS) {
+    const others = (hooks[event] ?? [])
+      .map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => !isSieveSessionHookCommand(h.command)) }))
+      .filter((g) => g.hooks.length);
+    hooks[event] = [...others, { hooks: [{ type: "command", command: sessionHookCommand(), timeout: 5 }] }];
+  }
+  await writeJson(file, settings);
+}
+
 export async function applyRules(file: string, owned: boolean): Promise<void> {
   const rules = (await Bun.file(RULES_TEMPLATE).text()).trim();
   if (owned) return writeText(file, `${CURSOR_RULE_FRONTMATTER}\n${rules}\n`);
@@ -126,6 +144,11 @@ export async function planSetup(opts: SetupOptions): Promise<Plan> {
         const file = paths.hookSettings;
         changes.push({ file, action: action(file), what: `${label}: PreToolUse hook (large reads, WebFetch, curl)`, apply: () => applyHook(file) });
       }
+    }
+    if (opts.components.session !== false && paths.hookSettings && opts.mode === "local") {
+      await readJson(paths.hookSettings);
+      const file = paths.hookSettings;
+      changes.push({ file, action: action(file), what: `${label}: session journal hooks (prompts, commands, edits, errors; summary at session start)`, apply: () => applySessionHooks(file) });
     }
   }
   if (opts.mode === "local" && opts.scope === "project" && opts.components.mcp) {
@@ -186,7 +209,7 @@ export async function runSetup(argv: string[]): Promise<void> {
       scope: (values.scope ?? (mode === "local" ? "user" : "project")) as Scope,
       mode,
       cloudUrl: values["cloud-url"] ? normalizeUrl(values["cloud-url"]) : undefined,
-      components: { mcp: !skip.has("mcp"), rules: !skip.has("rules"), hook: !skip.has("hook") },
+      components: { mcp: !skip.has("mcp"), rules: !skip.has("rules"), hook: !skip.has("hook"), session: !skip.has("session") },
     };
     if (!opts.agents.length || opts.agents.some((a) => !AGENTS.includes(a))) throw new Error(`--agents must list some of: ${AGENTS.join(", ")}`);
     if (mode === "remote" && !opts.cloudUrl) throw new Error("--mode remote needs --cloud-url");
@@ -274,6 +297,7 @@ export async function runSetup(argv: string[]): Promise<void> {
   ];
   if (agents.includes("claude") && mode === "local") {
     componentOptions.push({ value: "hook", label: "Claude Code hook", hint: "steers large reads, WebFetch and curl to sieve" });
+    componentOptions.push({ value: "session", label: "Session journal", hint: "records prompts, commands, edits, errors; previous session summary at start" });
   }
   const picked = ask(
     await p.multiselect({ message: "What to install", options: componentOptions, initialValues: componentOptions.map((o) => o.value), required: true }),
@@ -285,7 +309,7 @@ export async function runSetup(argv: string[]): Promise<void> {
     scope,
     mode,
     cloudUrl,
-    components: { mcp: picked.includes("mcp"), rules: picked.includes("rules"), hook: picked.includes("hook") },
+    components: { mcp: picked.includes("mcp"), rules: picked.includes("rules"), hook: picked.includes("hook"), session: picked.includes("session") },
   };
   let plan: Plan;
   try {

@@ -82,17 +82,35 @@ function readIdentityKind(dir: string): IdentityKind | null {
  * has no index yet, take over a provisional one that this root used before, so memories carry over. Indexes keyed
  * by a commit are never taken over: a different repo at the same path must not inherit them.
  */
-export function adoptProvisionalIndex(realRoot: string, targetDir: string): string | null {
-  if (existsSync(targetDir) || !existsSync(projectsDir())) return null;
+function provisionalIndexFor(realRoot: string, targetDir: string): string | null {
+  if (!existsSync(projectsDir())) return null;
   const candidates = readdirSync(projectsDir())
     .map((name) => join(projectsDir(), name))
     .filter((dir) => dir !== targetDir && readIdentityKind(dir) !== "commit" && readIdentityKind(dir) !== null)
     .filter((dir) => readLines(join(dir, "roots.txt")).includes(realRoot) && existsSync(join(dir, "index.db")))
     .sort((a, b) => statSync(join(b, "index.db")).mtimeMs - statSync(join(a, "index.db")).mtimeMs);
-  const from = candidates[0];
+  return candidates[0] ?? null;
+}
+
+export function adoptProvisionalIndex(realRoot: string, targetDir: string): string | null {
+  if (existsSync(targetDir)) return null;
+  const from = provisionalIndexFor(realRoot, targetDir);
   if (!from) return null;
   renameSync(from, targetDir);
   return from;
+}
+
+/**
+ * The index file a project currently writes to, without renaming or migrating anything (that only happens when the
+ * daemon opens the project). Hooks use this so they never create a new index next to one the daemon has not moved
+ * yet. Returns null when an old in-repo index is still waiting to be migrated.
+ */
+export function currentIndexPath(realRoot: string): string | null {
+  const target = projectDbPath(realRoot);
+  if (existsSync(target)) return target;
+  const provisional = provisionalIndexFor(realRoot, projectDataDir(realRoot));
+  if (provisional) return join(provisional, "index.db");
+  return existsSync(legacyDbPath(realRoot)) ? null : target;
 }
 
 /** Resolves (and on first use migrates or adopts) the index file for a project root. */
@@ -127,10 +145,7 @@ export function openProject(root: string, env: SessionEnv): Project {
   }
   if (!roots.has(real)) {
     roots.add(real);
-    if (path === projectDbPath(real)) {
-      recordRoot(real);
-      writeFileSync(join(projectDataDir(real), "identity.json"), `${JSON.stringify(projectIdentity(real))}\n`);
-    }
+    if (path === projectDbPath(real)) registerRoot(real);
   }
   // shortcut: two sessions on one index with different cloud settings get two workers draining one outbox; split outboxes per target if that ever matters.
   const syncKey = [path, env.SIEVE_CLOUD_URL, env.SIEVE_API_KEY, env.SIEVE_PROJECT_ID].join("\0");
@@ -144,10 +159,19 @@ export function openProject(root: string, env: SessionEnv): Project {
 }
 
 /** `roots.txt` lists every checkout (main folder and worktrees) that used this index, for humans and `doctor`. */
-function recordRoot(real: string): void {
-  const file = join(projectDataDir(real), "roots.txt");
+/** Writes `identity.json` and adds the checkout to `roots.txt`, which provisional-index adoption relies on. */
+export function registerRoot(real: string, dir = projectDataDir(real)): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, "roots.txt");
   const known = readLines(file);
   if (!known.includes(real)) writeFileSync(file, `${[...known, real].join("\n")}\n`);
+  // A provisional index still being written by hooks keeps its own identity; the folder of the current id gets the current one.
+  if (dir === projectDataDir(real)) {
+    const identity = `${JSON.stringify(projectIdentity(real))}\n`;
+    const file = join(dir, "identity.json");
+    // Hooks call this on every event; skip the write when nothing changed.
+    if (!existsSync(file) || readFileSync(file, "utf8") !== identity) writeFileSync(file, identity);
+  }
 }
 
 export const openProjectRoots = (): string[] => [...roots];

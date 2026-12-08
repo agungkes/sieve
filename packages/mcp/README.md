@@ -10,7 +10,7 @@ Everything runs locally and deterministically: chunking, HTML to Markdown, summa
 
 Two ways to connect:
 
-- **stdio (this package).** Each MCP client session starts `sieve-mcp`, which is a thin proxy to one shared daemon per machine. All eight tools, local files and shell.
+- **stdio (this package).** Each MCP client session starts `sieve-mcp`, which is a thin proxy to one shared daemon per machine. All nine tools, local files and shell.
 - **HTTP (remote).** Point the client at the `/mcp` endpoint of the deployed `apps/cloud` Worker. Memory, search and indexing straight from D1, nothing to install; no shell or file tools. See `apps/cloud/README.md`.
 
 ## Tools
@@ -26,6 +26,7 @@ Two ways to connect:
 In `sieve_search` and `sieve_batch`, `queries` takes a string or a list, and `query` is accepted as the same thing. Indexed `sieve_execute` output is labelled with its `intent`, else the script's first comment, else its first non-import line.
 | `sieve_stats` | `{}` | Bytes intercepted vs bytes sent to the model, with estimated tokens saved (bytes / 4), plus one cloud sync status line. It counts tool output only: data a `sieve_execute` script reads and filters internally never reaches the context and is not part of the number. |
 | `sieve_remember` | `{ key, content, tags?, scope? }` | Saves or replaces the note under `key`. `scope` is `"cloud"` by default when `SIEVE_CLOUD_URL` is set, otherwise `"local"`. Cloud notes go to the sync outbox. |
+| `sieve_resume` | `{ session?, seq? }` | Summary of a recorded session in this project (2 KB max): last request, open errors, changed files, decisions, memories, earlier requests, sieve calls. Defaults to the previous session; `seq` shows one event in full. See "Session journal" below. |
 | `sieve_recall` | `{ query?, limit? }` | Pulls cloud updates (waits at most 1 s), then returns FTS matches for `query`, or the newest notes when it is empty. 10 notes by default, output capped at 2 KB. |
 
 ## Setup
@@ -67,10 +68,11 @@ bun run /ABS/PATH/sieve/packages/mcp/src/index.ts doctor    # verify
 |---|---|
 | Runtime | Bun version, SQLite FTS5 with the trigram tokenizer |
 | Daemon | running or startable, socket directory permissions, stale build |
-| Local session | starts a real session through the daemon, lists the 8 tools, calls `sieve_stats`, reports the cloud sync line |
+| Local session | starts a real session through the daemon, lists the 9 tools, calls `sieve_stats`, reports the cloud sync line |
 | Project | where the index lives and what is in it, old in-repo indexes waiting to move or left over, sync events rejected or waiting in the outbox |
 | Each agent, project and user scope | config parses, the Bun binary and sieve entry exist and belong to this checkout, referenced env vars are set, Cursor has `SIEVE_ROOT`, remote `/mcp` answers with your key, cloud sync accepts your key, rules are present and current |
 | Claude Code hook | runs the configured hook command on a large and a small file and checks it denies only the large one; warns if `SIEVE_HOOKS=off` or the hook exists without a sieve server |
+| Session journal | runs the configured session hook against a throwaway `SIEVE_HOME`: records a prompt, starts a new session and checks the prompt comes back in the injected summary; warns when one of the four events is missing |
 
 The manual configs below are what `setup` writes; use them if you prefer to edit files yourself. Replace `/ABS/PATH/sieve` with the folder you cloned this repo into.
 
@@ -166,6 +168,18 @@ The hook (`hooks/pre-tool-use.ts`, about 30 ms per call) denies, with a message 
 
 It fails open: bad input, any error, or `SIEVE_HOOKS=off` lets the call through. Install the hook only where the sieve MCP server is configured, otherwise the agent is pointed at tools it does not have.
 
+### Session journal
+
+sieve keeps a journal of each session in the project's index, so a new session (or the same session after Claude Code compacts its context) can pick up where the last one stopped. The design follows context-mode's, with a few deliberate differences.
+
+- What is recorded: prompts, shell commands with their output, edited file paths (never contents), failed tool calls with their error, `AskUserQuestion` decisions, and sieve's own tool calls (memories get their own kind). Successful reads, searches, web fetches and other MCP calls are recorded only when their output is over 4 KB, and then the output is indexed so `sieve_search` can find it.
+- Size and secrets: every body is capped at 4 KB; anything longer is indexed in full and the event keeps a `source_id`. Before anything is stored, credentials are masked (provider tokens such as `sk-...`, `ghp_...`, `AKIA...`, `xox...`, JWTs, `Bearer` values, `KEY=value` / `password: value` pairs, URL credentials, private keys). `.env` contents are never stored.
+- Where: the `session_events` table in `~/.sieve/projects/<id>/index.db`, keyed by Claude Code's session id and the checkout folder. Events older than 30 days are pruned (`SIEVE_SESSION_DAYS`); memories are not affected.
+- Claude Code: `setup` installs `hooks/session.ts` on `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` (the "Session journal" component, on by default for local mode). On `SessionStart` it injects a digest of the previous session in this folder; after a compaction or resume it injects the state of the current session. sieve's own tool calls carry Claude's session id (Claude Code sends it in the request `_meta`), so they land in the same session. The hook writes SQLite directly, waits at most 250 ms for the lock, never blocks the agent, and logs failures to `~/.sieve/hook-errors.log`. `SIEVE_SESSION=off` turns it off.
+- Other clients (Cursor, Gemini CLI): sieve records its own tool calls, one session per connection, and `sieve_resume` returns the digest. The agent rules tell agents to call it at the start of a session.
+- The digest is deterministic, never an LLM summary, and at most 2 KB: `now:` (the last request), then open errors (a failure stays open until the same command or file later succeeds), changed files, decisions, memories saved, earlier requests, sieve calls and indexed output, in that order until the budget runs out, with a count of what did not fit.
+- Differences from context-mode: a new session gets the previous session's digest instead of a pointer to it; bodies are capped and redacted instead of stored whole; events are pruned after 30 days instead of living as long as the project.
+
 ## Example: discover, then execute
 
 `sieve_discover({ query: "github issues" })` returns:
@@ -233,7 +247,10 @@ src/
   setup/targets.ts       per-agent config paths, entries and env-reference syntax
   setup/probe.ts         live checks: local session, remote /mcp, sync API key
   setup/files.ts         JSON merge that refuses invalid files, marked-block upsert
-  server.ts              createSieveServer(project): the eight tools
+  server.ts              createSieveServer(project): the nine tools, journaling of sieve's own calls
+  session/events.ts      hook payload -> journal event, 4 KB bodies, pruning
+  session/redact.ts      credential masking before anything is stored
+  session/summary.ts     deterministic 2 KB session digest, sieve_resume, previous-session lookup
   project.ts             per-root context (SQLite handle, sync worker), cached by the daemon
   daemon/daemon.ts       unix-socket daemon, one MCP session per connection, idle exit, build check
   daemon/proxy.ts        stdio bridge with auto-spawn and initialize replay
@@ -250,6 +267,7 @@ src/
   sandbox/runner.ts      Bun.spawn with env allowlist, timeout, output cap
   sandbox/net-guard.ts   SSRF guard: connect-time DNS check (rebinding-safe), redirect re-checks
 hooks/pre-tool-use.ts    Claude Code PreToolUse hook (large reads, WebFetch, curl/wget)
+hooks/session.ts         Claude Code session journal hook (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart)
 scripts/install-hooks.ts `setup:hooks`: merges the hook and CLAUDE.md rules into a project
 templates/AGENT_RULES.md agent rules snippet for CLAUDE.md / AGENTS.md / GEMINI.md / Cursor
 test/sieve.test.ts       unit tests, in-process stdio test, shared-daemon test

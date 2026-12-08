@@ -17,10 +17,12 @@ import {
   claudeDir,
   ENTRY,
   isSieveHookCommand,
+  isSieveSessionHookCommand,
   KEY_VAR,
   RULES_TEMPLATE,
   type Scope,
   SERVER_NAME,
+  SESSION_HOOK_EVENTS,
   home,
   which,
 } from "./targets";
@@ -36,7 +38,7 @@ export interface Check {
 }
 
 const MIN_BUN = [1, 2, 0];
-const LOCAL_TOOLS = 8;
+const LOCAL_TOOLS = 9;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 let projectRoot = "";
 /** Project-relative when inside the project, ~-relative under home, absolute otherwise. */
@@ -269,7 +271,42 @@ async function hookChecks(project: string): Promise<{ checks: Check[]; installed
   if (installed && process.env.SIEVE_HOOKS === "off") {
     checks.push({ section, status: "warn", title: "SIEVE_HOOKS=off disables the hook in this environment" });
   }
+  checks.push(...(await sessionHookChecks(files)));
   return { checks, installed };
+}
+
+/** Runs the configured session hook end to end against a throwaway SIEVE_HOME: record a prompt, then start a new session. */
+async function sessionHookChecks(files: string[]): Promise<Check[]> {
+  const section = AGENT_LABEL.claude;
+  const checks: Check[] = [];
+  for (const file of files) {
+    let settings: Json;
+    try {
+      settings = await readJson(file);
+    } catch {
+      continue;
+    }
+    const hooks = (settings.hooks as Record<string, Array<{ hooks?: Array<{ command?: string }> }>> | undefined) ?? {};
+    const commandFor = (event: string) => (hooks[event] ?? []).flatMap((g) => g.hooks ?? []).find((h) => isSieveSessionHookCommand(h.command))?.command;
+    const command = commandFor("SessionStart");
+    if (!command) continue;
+    const missing = SESSION_HOOK_EVENTS.filter((e) => !commandFor(e));
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), "sieve-doctor-session-")));
+    const env = { ...process.env, SIEVE_HOME: join(scratch, ".sieve"), SIEVE_HOOKS: "", SIEVE_SESSION: "" };
+    const send = (payload: object) =>
+      Bun.spawnSync(shellCommand(command), { stdin: new TextEncoder().encode(JSON.stringify(payload)), stdout: "pipe", env }).stdout.toString();
+    send({ hook_event_name: "UserPromptSubmit", session_id: "doctor-first", cwd: scratch, prompt: "doctor session check" });
+    const injected = send({ hook_event_name: "SessionStart", session_id: "doctor-second", cwd: scratch, source: "startup" });
+    checks.push(
+      injected.includes("doctor session check")
+        ? { section, status: missing.length ? "warn" : "ok", title: "session journal hooks work", detail: missing.length ? `${tilde(file)}; missing on ${missing.join(", ")}` : tilde(file), fix: missing.length ? "rerun sieve-mcp setup" : undefined }
+        : { section, status: "fail", title: "session journal hook is configured but does not record or inject", detail: `${tilde(file)}: ${command}`, fix: "rerun sieve-mcp setup; errors are logged to ~/.sieve/hook-errors.log" },
+    );
+  }
+  if (checks.length && (process.env.SIEVE_SESSION === "off" || process.env.SIEVE_HOOKS === "off")) {
+    checks.push({ section, status: "warn", title: "SIEVE_SESSION=off or SIEVE_HOOKS=off disables the session journal in this environment" });
+  }
+  return checks;
 }
 
 export async function collectChecks(project: string, opts: { e2e?: boolean } = {}): Promise<Check[]> {
