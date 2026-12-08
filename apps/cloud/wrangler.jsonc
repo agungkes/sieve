@@ -12,17 +12,19 @@
   },
   // BETTER_AUTH_SECRET is a secret: `wrangler secret put BETTER_AUTH_SECRET`, or .dev.vars locally.
   "vars": {
-    // The Worker's public URL. Replace before deploying; cookies and the origin check depend on it.
-    "BETTER_AUTH_URL": "https://sieve-cloud.example.workers.dev",
+    "BETTER_AUTH_URL": "https://sieve.kaha.my.id",
     // Anyone can sign up unless this is "false"; then only people holding a live invite link can.
     "ALLOW_SIGNUP": "true"
   },
+  // Served only on the custom domain: cookies, the origin check and the /mcp Host guard accept BETTER_AUTH_URL alone.
+  "routes": [{ "pattern": "sieve.kaha.my.id", "custom_domain": true }],
+  "workers_dev": false,
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "sieve",
       // Replace with the id printed by `wrangler d1 create sieve`. Local dev works with any value.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "ab178bf3-9228-4fbc-924f-1a28c635b8a1",
       "migrations_dir": "migrations"
     }
   ]
