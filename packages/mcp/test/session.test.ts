@@ -198,3 +198,34 @@ describe("setup", () => {
     expect(settings.hooks.SessionStart[0].hooks[0].command).toBe("other");
   });
 });
+
+describe("history-based steering", () => {
+  test("declines a command that printed a lot last time, once per session", async () => {
+    const { handle } = await import("../hooks/session");
+    const { decide } = await import("../hooks/pre-tool-use");
+    const cwd = tempDir();
+    const bash = (session: string, command: string) => decide({ session_id: session, cwd, tool_name: "Bash", tool_input: { command } });
+
+    expect(bash("s1", "bun test")).toBeNull();
+    handle({ hook_event_name: "PostToolUse", session_id: "s1", cwd, tool_name: "Bash", tool_input: { command: "bun  test" }, tool_response: { stdout: big(40_000) } });
+    handle({ hook_event_name: "PostToolUse", session_id: "s1", cwd, tool_name: "Bash", tool_input: { command: "git status" }, tool_response: { stdout: big(6000) } });
+
+    const reason = bash("s2", "bun test");
+    expect(reason).toContain("sieve: not run.");
+    expect(reason).toContain('sieve_execute({ language: "shell", code: "bun test"');
+    expect(bash("s2", "bun test")).toBeNull();
+    expect(bash("s3", "bun test # sieve-allow")).toBeNull();
+    expect(bash("s3", "git status")).toBeNull();
+
+    // A later small run of the same command stops the steering.
+    handle({ hook_event_name: "PostToolUse", session_id: "s3", cwd, tool_name: "Bash", tool_input: { command: "bun test" }, tool_response: { stdout: "3 pass" } });
+    expect(bash("s4", "bun test")).toBeNull();
+  });
+
+  test("never creates an index for a folder sieve has not seen", async () => {
+    const { decide } = await import("../hooks/pre-tool-use");
+    const cwd = tempDir();
+    expect(decide({ session_id: "s1", cwd, tool_name: "Bash", tool_input: { command: "ls" } })).toBeNull();
+    expect(Bun.file(projectDbPath(cwd)).size).toBe(0);
+  });
+});

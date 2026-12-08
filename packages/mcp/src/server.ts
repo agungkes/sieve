@@ -7,6 +7,7 @@ import { redact } from "./session/redact";
 import { describeEvent, latestSession, summarizeSession } from "./session/summary";
 import { runUpgrade } from "./setup/upgrade";
 import { getStats, recordSandbox, recordSavings } from "./db/client";
+import { FOLD_MIN_BYTES, foldIsWorthIt, foldOutput } from "./fold";
 import { formatHits, indexContent, readSource, search } from "./db/fts";
 import { recallMemories, upsertMemory } from "./db/memory";
 import { discover } from "./registry/capabilities";
@@ -76,16 +77,30 @@ export function createSieveServer(project: Project): McpServer {
     return out;
   }
 
-  /** Small output passes through; large output is indexed and replaced by intent hits or a head/tail/error digest. */
+  /**
+   * Small output passes through. Larger output is indexed, then replaced by intent hits, by its folded form when that
+   * fits inline, or by a head/tail/error digest of the folded form.
+   */
   function sieve(output: string, label: string, intent?: string): string {
     const raw = byteLen(output);
-    if (raw <= INLINE_LIMIT) return sendTracked(raw, output);
+    const folded = raw >= FOLD_MIN_BYTES ? foldOutput(output) : null;
+    const worthIt = folded !== null && foldIsWorthIt(output, folded);
+    if (raw <= INLINE_LIMIT && !worthIt) return sendTracked(raw, output);
     const idx = indexContent(db, output, { label, kind: "exec" });
     const hits = intent ? search(db, intent, { sourceIds: [idx.sourceId], limit: 3 }) : [];
-    const body = hits.length ? formatHits(intent!, hits) : headTailSummary(output);
+    if (!hits.length && worthIt && byteLen(folded.text) <= INLINE_LIMIT) {
+      return sendTracked(
+        raw,
+        `${folded.text}\n[folded: ${folded.notes.join(", ")}; full output (${raw} bytes) indexed as ${idx.sourceId}, ` +
+          `sieve_search({ queries: [...], source_id: "${idx.sourceId}" }) to dig deeper]`,
+      );
+    }
+    const useFolded = !hits.length && worthIt;
+    const body = hits.length ? formatHits(intent!, hits) : headTailSummary(useFolded ? folded.text : output);
+    const note = useFolded ? ` Digest below is of the folded output (${folded.notes.join(", ")}).` : "";
     return sendTracked(
       raw,
-      `Output: ${raw} bytes, indexed as ${idx.sourceId} (${idx.chunks} chunks).\n${body}\n\n` +
+      `Output: ${raw} bytes, indexed as ${idx.sourceId} (${idx.chunks} chunks).${note}\n${body}\n\n` +
         `Dig deeper: sieve_search({ queries: [...], source_id: "${idx.sourceId}" })`,
     );
   }

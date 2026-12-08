@@ -8,7 +8,7 @@ import { redact } from "./redact";
 export const EVENT_BODY_BYTES = 4096;
 export const DEFAULT_SESSION_DAYS = 30;
 
-export type EventKind = "prompt" | "cmd" | "edit" | "toolerr" | "index" | "decision" | "memory" | "tool";
+export type EventKind = "prompt" | "cmd" | "edit" | "toolerr" | "index" | "decision" | "memory" | "tool" | "steer";
 
 export interface SessionEvent {
   sessionId: string;

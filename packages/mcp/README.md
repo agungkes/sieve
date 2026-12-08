@@ -5,6 +5,7 @@ A local MCP server for Bun. It keeps the model's tool list at eight entries, kee
 - **Code mode.** Instead of one MCP tool per API endpoint, the model calls `sieve_discover` to read the TypeScript signatures it needs, then writes one script for `sieve_execute`. The script gets a typed `sdk` object (HTTP, REST/OpenAPI clients, GitHub, project files, git), so it can call several APIs, loop and filter in a single turn and print only the result.
 - **Memory.** `sieve_remember` stores notes by key in the same SQLite file; `sieve_recall` finds them again. With `SIEVE_CLOUD_URL` set, notes sync between machines through a background outbox, and the server keeps working offline.
 - **Output sieve.** Any output over 4 KB is chunked, stored in a SQLite FTS5 index under `~/.sieve/projects/`, and replaced by a short digest. The model pulls back what it needs with `sieve_search`.
+- **Output folding.** Before the digest, output from 1 KB up is folded without an LLM: passing tests, install and build progress, library stack frames and repeated lines become one counted line each, `file:line:` matches are grouped by file, and JSON over 8 KB keeps every key but only the first 3 and last item of arrays over 20 items. Failing tests, errors and summary lines stay as printed. A fold is used only when it removes at least 768 bytes and 10%; it ends with a label naming what was folded and the source id of the full output.
 
 Everything runs locally and deterministically: chunking, HTML to Markdown, summaries and ranking involve no LLM calls.
 
@@ -175,13 +176,16 @@ bun run /ABS/PATH/sieve/packages/mcp/src/index.ts setup-hooks   # from inside th
 
 It merges a `PreToolUse` hook into `.claude/settings.local.json` (other settings and hooks are kept) and adds the rules to `CLAUDE.md` between `<!-- sieve:start -->` and `<!-- sieve:end -->`. Running it again replaces sieve's entries instead of adding new ones. If `settings.local.json` is not valid JSON it stops without changing anything.
 
-The hook (`hooks/pre-tool-use.ts`, about 30 ms per call) denies, with a message pointing to the right sieve tool:
+The hook (`hooks/pre-tool-use.ts`, about 50 ms per call) denies, with a message pointing to the right sieve tool:
 
 | Call | Denied when | Let through |
 |---|---|---|
 | `Read` | the file is over 16 KB and neither `offset` nor `limit` is set | images, PDFs, notebooks, small files, ranged reads |
 | `WebFetch` | always | |
 | `Bash` | `curl`/`wget` to a public host | localhost and private IPs, `-o`/`-O`/`> file` downloads, `-I`, commands containing `# sieve-allow` |
+| `Bash` | the session journal shows the same command printed 16 KB or more the last time it ran in this project | the second attempt in the same session, commands whose last run was smaller, `# sieve-allow`, `SIEVE_SESSION=off` |
+
+The journal check declines once per session and suggests `sieve_execute` with an `intent`; the decline is recorded, so sending the command again runs it. It never creates an index for a folder sieve has not seen.
 
 It fails open: bad input, any error, or `SIEVE_HOOKS=off` lets the call through. Install the hook only where the sieve MCP server is configured, otherwise the agent is pointed at tools it does not have.
 
@@ -278,6 +282,8 @@ src/
   session/events.ts      hook payload -> journal event, 4 KB bodies, pruning
   session/redact.ts      credential masking before anything is stored
   session/summary.ts     deterministic 2 KB session digest, sieve_resume, previous-session lookup
+  session/steer.ts       one-time decline of shell commands whose journaled output was large
+  fold.ts                deterministic output folding (tests, progress, stack frames, repeats, grep, JSON)
   project.ts             per-root context (SQLite handle, sync worker), cached by the daemon
   daemon/daemon.ts       unix-socket daemon, one MCP session per connection, idle exit, build check
   daemon/proxy.ts        stdio bridge with auto-spawn and initialize replay
@@ -293,7 +299,7 @@ src/
   sync/worker.ts         outbox flush, pull/apply, status line
   sandbox/runner.ts      Bun.spawn with env allowlist, timeout, output cap
   sandbox/net-guard.ts   SSRF guard: connect-time DNS check (rebinding-safe), redirect re-checks
-hooks/pre-tool-use.ts    Claude Code PreToolUse hook (large reads, WebFetch, curl/wget)
+hooks/pre-tool-use.ts    Claude Code PreToolUse hook (large reads, WebFetch, curl/wget, commands known to print a lot)
 hooks/session.ts         Claude Code session journal hook (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart)
 scripts/install-hooks.ts `setup:hooks`: merges the hook and CLAUDE.md rules into a project
 templates/AGENT_RULES.md agent rules snippet for CLAUDE.md / AGENTS.md / GEMINI.md / Cursor

@@ -1,10 +1,14 @@
 #!/usr/bin/env bun
 /**
- * Claude Code PreToolUse hook: sends large file reads and raw web fetches to sieve instead of the context.
- * Fails open: any error, unknown payload or SIEVE_HOOKS=off lets the tool call through.
+ * Claude Code PreToolUse hook: sends large file reads, raw web fetches and shell commands known to print a lot to
+ * sieve instead of the context. Fails open: any error, unknown payload or SIEVE_HOOKS=off lets the tool call through.
  */
 import { isBlockedIp } from "@agungkes/sieve-core";
+import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import { openDb } from "../src/db/client";
+import { currentIndexPath } from "../src/project";
+import { steerReason } from "../src/session/steer";
 
 export const LARGE_READ_BYTES = 16_384;
 export const ALLOW_MARKER = "# sieve-allow";
@@ -14,6 +18,7 @@ const NON_TEXT = /\.(png|jpe?g|gif|webp|bmp|ico|tiff?|pdf|ipynb)$/i;
 const WRITES_TO_FILE = /(^|\s)(-o|-O|--output|--remote-name|--output-document|-I|--head)(\s|=|$)|\s>{1,2}\s*[^\s&|]/;
 
 export interface HookPayload {
+  session_id?: string;
   tool_name?: string;
   tool_input?: Record<string, unknown>;
   cwd?: string;
@@ -67,6 +72,27 @@ function bashReason(input: Record<string, unknown>): string | null {
   );
 }
 
+/** Declines once per session a command whose journaled output was large; never creates an index. */
+function steerBash(p: HookPayload): string | null {
+  const command = p.tool_input?.command;
+  if (typeof command !== "string" || command.includes(ALLOW_MARKER) || !p.session_id || !p.cwd) return null;
+  if (process.env.SIEVE_SESSION === "off") return null;
+  try {
+    const root = realpathSync(p.cwd);
+    const path = currentIndexPath(root);
+    if (!path || !existsSync(path)) return null;
+    const db = openDb(path);
+    try {
+      db.exec("PRAGMA busy_timeout = 250;");
+      return steerReason(db, p.session_id, root, command);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 /** Returns a deny reason, or null to let the call through. */
 export function decide(payload: HookPayload): string | null {
   const input = payload.tool_input ?? {};
@@ -77,7 +103,7 @@ export function decide(payload: HookPayload): string | null {
     case "WebFetch":
       return fetchReason(input);
     case "Bash":
-      return bashReason(input);
+      return bashReason(input) ?? steerBash(payload);
     default:
       return null;
   }
