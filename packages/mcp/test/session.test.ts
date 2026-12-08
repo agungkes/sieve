@@ -34,6 +34,13 @@ describe("redact", () => {
     expect(out).toContain("postgres://[redacted]@db.internal");
     expect(out).toContain("git status && bun test");
   });
+
+  test("masks email addresses but not git remotes or package versions", () => {
+    const out = redact("git commit --author 'Dev <dev.ops+ci@mail.example.co.id>'\ngit@github.com:org/repo.git\nbun add @scope/pkg@1.2.3 zod@4.0.0");
+    expect(out).toContain("Dev <[email]>");
+    expect(out).toContain("git@github.com:org/repo.git");
+    expect(out).toContain("@scope/pkg@1.2.3 zod@4.0.0");
+  });
 });
 
 describe("events from hooks", () => {

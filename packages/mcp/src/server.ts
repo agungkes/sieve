@@ -161,7 +161,7 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_discover",
     {
       description:
-        "Find TypeScript signatures and examples for the `sdk.*` helpers available inside sieve_execute (http, REST/OpenAPI clients, GitHub, fs, git). Query by keyword for full signatures; 'all' lists names with one-line descriptions only.",
+        "Signatures and examples of the `sdk.*` helpers inside sieve_execute (http, REST/OpenAPI, GitHub, fs, git). A keyword query returns full signatures; 'all' lists names only.",
       inputSchema: z.object({ query: z.string().describe("Keywords, e.g. 'github issues' or 'grep'") }),
     },
     tool(({ query }: { query: string }) => discover(query)),
@@ -171,13 +171,11 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_execute",
     {
       description:
-        "Run a TypeScript/JavaScript script (with `sdk` pre-imported), a Python script (the user's python3, standard library only, no `sdk`) or a shell command in a subprocess with a sanitized env, cwd = project root. " +
-        "Use typescript when you need sdk.* (http, REST clients, GitHub, fs, git); python is fine for plain data processing. " +
-        "Output over 4 KB is indexed into local FTS and summarized; pass `intent` to get the most relevant parts back.",
+        "Run TypeScript/JavaScript (`sdk` pre-imported), Python (standard library only, no sdk) or shell in the project root with a sanitized env. Print only what you need: output over 4 KB is indexed and summarized, and `intent` returns the matching parts.",
       inputSchema: z.object({
         language: z.enum(["typescript", "javascript", "python", "shell"]),
         code: z.string().min(1),
-        intent: z.string().optional().describe("What you are looking for in the output; picks the relevant chunks and labels the indexed output"),
+        intent: z.string().optional().describe("What you need from the output"),
         timeout_ms: z.number().int().positive().max(600_000).optional().describe(`Default ${DEFAULT_TIMEOUT_MS}`),
       }),
     },
@@ -194,7 +192,7 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_batch",
     {
       description:
-        "Run several shell commands, index every output, then search them all with `queries` in one turn. Returns a status line per command plus matching snippets only.",
+        "Run several shell commands, index all their output and search it with `queries` in one call. Returns a status line per command and the matching snippets.",
       inputSchema: z.object({
         commands: z.array(z.string().min(1)).min(1),
         queries: queryInput.optional().describe("One query or a list"),
@@ -229,7 +227,7 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_index",
     {
       description:
-        "Index a URL (SSRF-guarded, HTML converted to Markdown), a project file, or raw text into local FTS. Returns only source_id, chunk count and size; read it back with sieve_search.",
+        "Index a URL (HTML becomes Markdown), a project file or text for sieve_search. Returns only the source_id and size.",
       inputSchema: z.object({
         url: z.string().url().optional(),
         path: z.string().optional().describe("File path inside the project root"),
@@ -291,7 +289,7 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_search",
     {
       description:
-        "Search indexed content with dual FTS5 (Porter for concepts, trigram for exact symbols/paths) fused by RRF. Snippets are capped at 800 bytes.",
+        "Search indexed output, files, pages and memories, by words or exact symbols and paths. Snippets up to 800 bytes.",
       inputSchema: z.object({
         queries: queryInput.optional().describe("One query or a list"),
         query: queryInput.optional().describe("Same as queries"),
@@ -313,7 +311,7 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_stats",
     {
       description:
-        "What sieve kept out of the context: large tool output it indexed instead of returning, and data sieve_execute scripts read through sdk but did not print. Bytes and estimated tokens (bytes / 4).",
+        "Bytes sieve kept out of the context: indexed tool output, and data scripts read through sdk but did not print.",
       inputSchema: z.object({}),
     },
     tool(() => {
@@ -339,6 +337,7 @@ export function createSieveServer(project: Project): McpServer {
         `[${"#".repeat(filled)}${".".repeat(width - filled)}] ${(ratio * 100).toFixed(1)}% of what would have reached the context`,
         `index: ${fmt(s.sources)} sources, ${fmt(s.chunks)} chunks`,
         "counts what sieve can see: tool output, and data scripts read through sdk (not Bun.file, Python or shell reads, nor smaller tool lists)",
+        "tokens are bytes / 4 and measure context size, not money: with prompt caching, repeated input is billed at a fraction of the price",
         formatSyncStatus(sync.status()),
       ].join("\n");
     }),
@@ -348,8 +347,7 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_upgrade",
     {
       description:
-        "Bring every sieve integration on this machine up to date with the running version (MCP configs, agent rules, Claude Code hooks, new components such as the session journal) and report whether a newer sieve is available. " +
-        'mode "uninstall" removes them instead. Returns a before/after table.',
+        "Update every sieve integration on this machine (MCP configs, agent rules, hooks) to the running version and report whether a newer sieve exists. mode \"uninstall\" removes them.",
       inputSchema: z.object({
         mode: z.enum(["upgrade", "uninstall"]).default("upgrade"),
         pull: z.boolean().optional().describe("Also fast-forward the sieve checkout and reinstall dependencies when it is behind (clean checkouts only)"),
@@ -365,8 +363,7 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_resume",
     {
       description:
-        "Summary of a recorded session in this project: last request, open errors, changed files, decisions, memories, earlier requests and sieve calls (2 KB max). " +
-        "Defaults to the previous session; pass seq to see one event in full.",
+        "Digest (2 KB max) of a recorded session in this project: last request, open errors, changed files, decisions. Defaults to the previous session; seq shows one event in full.",
       inputSchema: z.object({
         session: z.string().optional().describe('"previous" (default), "current", or a session id or prefix from a summary'),
         seq: z.number().int().positive().optional().describe("Show one event in full"),
@@ -396,8 +393,7 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_remember",
     {
       description:
-        "Save or overwrite a durable note under `key` (local SQLite + FTS, searchable by sieve_recall and sieve_search). " +
-        "scope 'cloud' also queues it for sync; it is the default when SIEVE_CLOUD_URL is set.",
+        "Save or replace a durable note under `key`, found by sieve_recall and sieve_search. scope 'cloud' also syncs it (the default when SIEVE_CLOUD_URL is set).",
       inputSchema: z.object({
         key: z.string().min(1).max(200).describe("Stable identifier, e.g. 'deploy/staging-steps'. Reusing a key replaces it."),
         content: z.string().min(1).max(100_000),
@@ -419,7 +415,7 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_recall",
     {
       description:
-        "Find saved memories by full-text query, or list the most recent ones when `query` is omitted. Pulls cloud updates first (waits at most 1 s). Output capped at 2 KB.",
+        "Find saved memories by query, or list recent ones without one. Pulls cloud updates first. Output max 2 KB.",
       inputSchema: z.object({
         query: z.string().optional(),
         limit: z.number().int().min(1).max(50).default(10),
