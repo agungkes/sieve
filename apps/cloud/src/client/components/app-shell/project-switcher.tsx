@@ -14,7 +14,7 @@ import type { Project } from "@/lib/api";
 import { navigate } from "@/lib/router";
 import { PROJECT_KEY } from "@/lib/session";
 
-/** The signed-in user's projects; the current one is checked. Picking one opens its memories. */
+/** The signed-in user's projects; the current one is checked. Picking one opens its overview. */
 export function ProjectSwitcher({ projects, current }: { projects: Project[]; current?: Project }) {
   const { isMobile, setOpenMobile } = useSidebar();
   const go = (to: string) => {
@@ -23,7 +23,7 @@ export function ProjectSwitcher({ projects, current }: { projects: Project[]; cu
   };
   const open = (slug: string) => {
     sessionStorage.setItem(PROJECT_KEY, slug);
-    go(`/projects/${encodeURIComponent(slug)}/memories`);
+    go(`/projects/${encodeURIComponent(slug)}/overview`);
   };
   return (
     <SidebarMenu>

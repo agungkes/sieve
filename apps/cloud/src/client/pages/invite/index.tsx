@@ -41,7 +41,7 @@ function Invitation({ id, email, signOut }: { id: string; email: string; signOut
     try {
       const joined = await request<{ slug: string }>(`/api/invitations/${encodeURIComponent(id)}/accept`, { method: "POST", body: {} });
       sessionStorage.setItem(PROJECT_KEY, joined.slug);
-      navigate(`/projects/${encodeURIComponent(joined.slug)}/memories`, { replace: true });
+      navigate(`/projects/${encodeURIComponent(joined.slug)}/overview`, { replace: true });
     } catch (e) {
       setError((e as Error).message);
     }

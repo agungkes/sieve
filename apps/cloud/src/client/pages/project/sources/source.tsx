@@ -20,8 +20,8 @@ export default function SourcePage({ sourceId }: { sourceId: string }) {
   }, [state.status]);
   return (
     <section aria-labelledby="source-title" className="mt-6">
-      <Link className={buttonVariants({ variant: "outline" })} href={`/projects/${encodeURIComponent(project.slug)}/sources#${encodeURIComponent(sourceId)}`}>
-        Back to all sources
+      <Link className={buttonVariants({ variant: "outline" })} href={`/projects/${encodeURIComponent(project.slug)}/search#${encodeURIComponent(sourceId)}`}>
+        Back to search
       </Link>
       {state.status === "loading" && <Loading what="the source" />}
       {state.status === "error" && <Failure error={state.error} onRetry={retry} />}

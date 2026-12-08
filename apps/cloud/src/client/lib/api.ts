@@ -10,6 +10,11 @@ export type Chunk = { ord: number; heading: string; content: string };
 export type Key = { id: string; label: string; created_at: number; last_used_at: number | null; user_id: string | null; user_name: string | null; user_email: string | null };
 export type Member = { id: string; role: string; userId: string; user: { name: string; email: string } };
 export type Invitation = { id: string; email: string; role: string; status: string; expiresAt: string };
+export type ActivityEvent = { seq: number; entity_type: "memory" | "chunks"; received_at: number; author: string | null; label: string | null; source_id: string | null };
+export type SessionSummary = { id: string; agent: string; machine_id: string; started_at: number; ended_at: number; events: number; title: string };
+export type SessionDetail = Omit<SessionSummary, "title"> & { digest: string };
+/** Hit from @agungkes/sieve-core search.ts; memory hits carry sourceId "memory". */
+export type SearchHit = { sourceId: string; label: string; heading: string; snippet: string; score: number };
 export type JoinedInvitation = Invitation & { accepted_at: number; joined_name: string | null; joined_email: string | null; member_id: string | null };
 
 export class ApiError extends Error {

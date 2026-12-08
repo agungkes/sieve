@@ -11,7 +11,7 @@ Stack: Tailwind CSS v4 + shadcn/ui. Styles live in `className`; no separate CSS 
 - No inline `style={{}}` except for values computed at runtime (for example a width from data). No CSS-in-JS.
 - Never remove focus styles. If you use `outline-hidden`, add a `focus-visible:` ring.
 - If dark mode is enabled, it uses the `.dark` class and the CSS variables shadcn generated. Check new UI in both themes.
-- The signed-in console renders inside the app shell in `src/client/components/app-shell/` (shadcn `sidebar-07`, adapted): project switcher, project and platform admin links, account menu, and a breadcrumb built from `title` and `parent` in `src/client/routes.ts`. A route joins the shell through its `layout`.
+- The signed-in console renders inside the app shell in `src/client/components/app-shell/` (shadcn `sidebar-07`, adapted): project switcher, project, owner and platform admin links, a footer with the theme menu (`src/client/lib/theme.ts`, applied before paint by the inline script in `src/worker/renderer.tsx`), the profile link and Sign out, and a breadcrumb built from `title` and `parent` in `src/client/routes.ts`. A route joins the shell through its `layout`.
 
 ## Imports
 

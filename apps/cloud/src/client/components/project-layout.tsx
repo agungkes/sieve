@@ -4,12 +4,12 @@ import { Link } from "@/components/link";
 import { Failure, Loading } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
-import { type Project, type Stats, type User, useApi } from "@/lib/api";
+import { type Load, type Project, type Stats, type User, useApi } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { usePath } from "@/lib/router";
 import { PROJECT_KEY, useSession } from "@/lib/session";
 
-type ProjectScope = { project: Project; me: User; base: string; refreshProjects: () => void };
+type ProjectScope = { project: Project; me: User; base: string; stats: Load<Stats>; refreshProjects: () => void };
 const ProjectContext = createContext<ProjectScope | null>(null);
 
 /** Project, signed-in user and API base for the page inside a ProjectLayout. */
@@ -44,7 +44,7 @@ export function ProjectLayout({ slug, children }: { slug: string; children: Reac
   }
   sessionStorage.setItem(PROJECT_KEY, project.slug);
   return (
-    <ProjectContext.Provider value={{ project, me: user, base, refreshProjects }}>
+    <ProjectContext.Provider value={{ project, me: user, base, stats, refreshProjects }}>
       <h1>{project.name}</h1>
       {stats.status === "loading" && <Loading what="project counts" />}
       {stats.status === "error" && <Failure error={stats.error} onRetry={retryStats} />}

@@ -11,5 +11,5 @@ export const pageRoutes = new Hono<AppEnv>();
 
 const shell = (c: Context<AppEnv>) => c.render(<div id="root" />);
 
-for (const path of ["/", "/sign-in", "/sign-up", "/invite/:id", "/projects", "/projects/*"]) pageRoutes.get(path, renderer, shell);
+for (const path of ["/", "/sign-in", "/sign-up", "/invite/:id", "/profile", "/projects", "/projects/*"]) pageRoutes.get(path, renderer, shell);
 for (const path of ["/admin", "/admin/*"]) pageRoutes.get(path, superadminPage, renderer, shell);

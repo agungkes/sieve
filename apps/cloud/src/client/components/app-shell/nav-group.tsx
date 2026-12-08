@@ -4,13 +4,13 @@ import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, Sideba
 
 export type NavItem = { href: string; title: string; icon: LucideIcon; active: boolean };
 
-/** One labelled group of page links. The open page is marked by background, weight and aria-current, never by color alone. */
-export function NavGroup({ label, items }: { label: string; items: NavItem[] }) {
+/** One group of page links, labelled unless it is the first. The open page is marked by background, weight and aria-current, never by color alone. */
+export function NavGroup({ label, items }: { label?: string; items: NavItem[] }) {
   // The mobile sheet stays open after an in-app navigation unless it is closed here.
   const { setOpenMobile } = useSidebar();
   return (
     <SidebarGroup>
-      <SidebarGroupLabel>{label}</SidebarGroupLabel>
+      {label && <SidebarGroupLabel>{label}</SidebarGroupLabel>}
       <SidebarMenu>
         {items.map(({ href, title, icon: Icon, active }) => (
           <SidebarMenuItem key={href}>

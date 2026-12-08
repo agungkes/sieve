@@ -17,7 +17,7 @@ export default function ProjectsPage() {
         <ItemList>
           {projects.map((p) => (
             <li key={p.id}>
-              <Link className={buttonVariants({ variant: "link", size: "inline" })} href={`/projects/${encodeURIComponent(p.slug)}/memories`}>
+              <Link className={buttonVariants({ variant: "link", size: "inline" })} href={`/projects/${encodeURIComponent(p.slug)}/overview`}>
                 {p.name}
               </Link>
               <p className="text-muted-foreground">
@@ -33,7 +33,7 @@ export default function ProjectsPage() {
         autoFocus={projects.length > 0}
         onCreated={(slug) => {
           sessionStorage.setItem(PROJECT_KEY, slug);
-          navigate(`/projects/${encodeURIComponent(slug)}/memories`);
+          navigate(`/projects/${encodeURIComponent(slug)}/overview`);
         }}
       />
     </>

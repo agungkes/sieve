@@ -4,11 +4,17 @@ import AdminProjectsPage from "@/pages/admin/projects";
 import AdminUsersPage from "@/pages/admin/users";
 import HomePage from "@/pages/home";
 import InvitePage from "@/pages/invite";
-import InvitationsPage from "@/pages/project/invitations";
-import KeysPage from "@/pages/project/keys";
-import MembersPage from "@/pages/project/members";
+import ProfilePage from "@/pages/profile";
+import ActivityPage from "@/pages/project/activity";
+import ProjectAdminPage from "@/pages/project/admin";
+import AnalyticsPage from "@/pages/project/analytics";
 import MemoriesPage from "@/pages/project/memories";
-import SourcesPage from "@/pages/project/sources";
+import OverviewPage from "@/pages/project/overview";
+import SavingsPage from "@/pages/project/savings";
+import SearchPage from "@/pages/project/search";
+import SessionsPage from "@/pages/project/sessions";
+import SessionPage from "@/pages/project/sessions/session";
+import SettingsPage from "@/pages/project/settings";
 import SourcePage from "@/pages/project/sources/source";
 import ProjectsPage from "@/pages/projects";
 import SignInPage from "@/pages/sign-in";
@@ -29,20 +35,32 @@ export type Route =
   | { path: string; page: ComponentType<any>; access: Access; layout?: "shell" | "project" | "admin"; title?: string; parent?: string }
   | { path: string; redirect: (params: Record<string, string>) => string };
 
+const project = (slug: string, page: string) => `/projects/${encodeURIComponent(slug)}/${page}`;
+
 // Every path here also needs the HTML shell from src/worker/routes/pages.tsx so deep links and reloads work.
 export const routes: Route[] = [
   { path: "/", page: HomePage, access: "user" },
   { path: "/sign-in", page: SignInPage, access: "guest" },
   { path: "/sign-up", page: SignUpPage, access: "guest" },
   { path: "/invite/:id", page: InvitePage, access: "any" },
+  { path: "/profile", page: ProfilePage, access: "user", layout: "shell", title: "Profile" },
   { path: "/projects", page: ProjectsPage, access: "user", layout: "shell", title: "Projects" },
-  { path: "/projects/:slug", redirect: ({ slug }) => `/projects/${encodeURIComponent(slug!)}/memories` },
-  { path: "/projects/:slug/memories", page: MemoriesPage, access: "user", layout: "project", title: "Memories" },
-  { path: "/projects/:slug/sources", page: SourcesPage, access: "user", layout: "project", title: "Shared sources" },
-  { path: "/projects/:slug/sources/:sourceId", page: SourcePage, access: "user", layout: "project", title: "Source", parent: "/projects/:slug/sources" },
-  { path: "/projects/:slug/members", page: MembersPage, access: "user", layout: "project", title: "Members" },
-  { path: "/projects/:slug/invitations", page: InvitationsPage, access: "user", layout: "project", title: "Invitations" },
-  { path: "/projects/:slug/keys", page: KeysPage, access: "user", layout: "project", title: "API keys" },
+  { path: "/projects/:slug", redirect: ({ slug }) => project(slug!, "overview") },
+  { path: "/projects/:slug/overview", page: OverviewPage, access: "user", layout: "project", title: "Overview" },
+  { path: "/projects/:slug/analytics", page: AnalyticsPage, access: "user", layout: "project", title: "Analytics" },
+  { path: "/projects/:slug/savings", page: SavingsPage, access: "user", layout: "project", title: "Savings" },
+  { path: "/projects/:slug/memories", page: MemoriesPage, access: "user", layout: "project", title: "Memory" },
+  { path: "/projects/:slug/search", page: SearchPage, access: "user", layout: "project", title: "Search" },
+  { path: "/projects/:slug/sources", redirect: ({ slug }) => project(slug!, "search") },
+  { path: "/projects/:slug/sources/:sourceId", page: SourcePage, access: "user", layout: "project", title: "Source", parent: "/projects/:slug/search" },
+  { path: "/projects/:slug/sessions", page: SessionsPage, access: "user", layout: "project", title: "Sessions" },
+  { path: "/projects/:slug/sessions/:id", page: SessionPage, access: "user", layout: "project", title: "Session", parent: "/projects/:slug/sessions" },
+  { path: "/projects/:slug/activity", page: ActivityPage, access: "user", layout: "project", title: "Activity" },
+  { path: "/projects/:slug/settings", page: SettingsPage, access: "user", layout: "project", title: "Settings" },
+  { path: "/projects/:slug/keys", redirect: ({ slug }) => project(slug!, "settings") },
+  { path: "/projects/:slug/admin", page: ProjectAdminPage, access: "user", layout: "project", title: "Admin" },
+  { path: "/projects/:slug/members", redirect: ({ slug }) => project(slug!, "admin") },
+  { path: "/projects/:slug/invitations", redirect: ({ slug }) => project(slug!, "admin") },
   { path: "/admin", redirect: () => "/admin/users" },
   { path: "/admin/users", page: AdminUsersPage, access: "superadmin", layout: "admin", title: "Users" },
   { path: "/admin/projects", page: AdminProjectsPage, access: "superadmin", layout: "admin", title: "Projects" },

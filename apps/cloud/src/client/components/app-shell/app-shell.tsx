@@ -52,7 +52,7 @@ export function AppShell({ layout, slug, trail, children }: { layout: "shell" | 
   const current = projects.find((p) => p.slug === (slug ?? sessionStorage.getItem(PROJECT_KEY)));
   const root: Crumb[] =
     layout === "project" && slug
-      ? [{ label: projects.find((p) => p.slug === slug)?.name ?? slug, href: `/projects/${encodeURIComponent(slug)}/memories` }]
+      ? [{ label: projects.find((p) => p.slug === slug)?.name ?? slug, href: `/projects/${encodeURIComponent(slug)}/overview` }]
       : layout === "admin"
         ? [{ label: "Platform admin", href: "/admin/users" }]
         : [];
@@ -76,7 +76,7 @@ export function AppShell({ layout, slug, trail, children }: { layout: "shell" | 
               <Breadcrumb className="min-w-0">
                 <BreadcrumbList>
                   {crumbs.map((crumb, i) => (
-                    // The project crumb and the Memories crumb share an href, so crumbs are keyed by position.
+                    // The project crumb and the Overview crumb share an href, so crumbs are keyed by position.
                     <Fragment key={i}>
                       {i > 0 && <BreadcrumbSeparator />}
                       <BreadcrumbItem className="min-w-0">

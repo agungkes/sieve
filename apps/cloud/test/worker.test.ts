@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { MAX_EVENT_PAYLOAD_BYTES, MAX_PULL_EVENTS, type SyncEvent } from "@agungkes/sieve-core";
 import worker from "@worker/index";
+import { themeScript } from "@worker/renderer";
 import { createTestEnv } from "./d1";
 import { addKey } from "./helpers";
 
@@ -40,6 +41,29 @@ describe("auth and routing", () => {
     expect((await client(env).pull()).status).toBe(401);
     expect((await client(env, "sk_sieve_wrong").pull()).status).toBe(401);
     expect((await client(env, await addKey(env, "a")).pull()).status).toBe(200);
+  });
+
+  test("console paths get the HTML shell with the theme script", async () => {
+    const env = createTestEnv();
+    for (const path of ["/profile", "/projects/p/overview", "/projects/p/sessions/s-1"]) {
+      const res = await worker.fetch(new Request(BASE + path), env);
+      expect([path, res.status, res.headers.get("content-type")]).toEqual([path, 200, expect.stringContaining("text/html")]);
+      expect(await res.text()).toContain(themeScript);
+    }
+  });
+
+  test("the theme script applies the saved theme, else the OS setting", () => {
+    const run = (saved: string | null, osDark: boolean) => {
+      const classes = new Set<string>();
+      const globals = {
+        matchMedia: () => ({ matches: osDark, addEventListener: () => {} }),
+        localStorage: { getItem: () => saved },
+        document: { documentElement: { classList: { toggle: (c: string, on: boolean) => (on ? classes.add(c) : classes.delete(c)) } } },
+      };
+      new Function(...Object.keys(globals), themeScript)(...Object.values(globals));
+      return classes.has("dark");
+    };
+    expect([run(null, true), run(null, false), run("dark", false), run("light", true)]).toEqual([true, false, true, false]);
   });
 
   test("revoked keys stop working", async () => {

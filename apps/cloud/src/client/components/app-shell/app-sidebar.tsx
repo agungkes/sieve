@@ -1,7 +1,22 @@
-import { FileTextIcon, FolderKanbanIcon, KeyRoundIcon, NotebookTextIcon, ScrollTextIcon, UserCogIcon, UserPlusIcon, UsersIcon } from "lucide-react";
+import {
+  ChartColumnIcon,
+  CloudUploadIcon,
+  FolderKanbanIcon,
+  LayoutDashboardIcon,
+  MessagesSquareIcon,
+  NotebookTextIcon,
+  ScrollTextIcon,
+  SearchIcon,
+  SettingsIcon,
+  ShieldUserIcon,
+  ShrinkIcon,
+  UserCogIcon,
+  UserRoundIcon,
+} from "lucide-react";
 import { NavGroup, type NavItem } from "@/components/app-shell/nav-group";
 import { NavUser } from "@/components/app-shell/nav-user";
 import { ProjectSwitcher } from "@/components/app-shell/project-switcher";
+import { ThemeMenu } from "@/components/app-shell/theme-menu";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarRail } from "@/components/ui/sidebar";
 import type { Project, User } from "@/lib/api";
 import { isAdmin } from "@/lib/format";
@@ -10,25 +25,42 @@ import { usePath } from "@/lib/router";
 // Icons stay visible when the sidebar collapses to its icon rail, so each one names its page's content.
 export function AppSidebar({ user, projects, current }: { user: User; projects: Project[]; current?: Project }) {
   const path = usePath();
-  const isAt = (href: string) => path === href || path.startsWith(`${href}/`);
-  const item = (href: string, title: string, icon: NavItem["icon"]): NavItem => ({ href, title, icon, active: isAt(href) });
+  const isAt = (...hrefs: string[]) => hrefs.some((href) => path === href || path.startsWith(`${href}/`));
+  const item = (href: string, title: string, icon: NavItem["icon"], also: string[] = []): NavItem => ({ href, title, icon, active: isAt(href, ...also) });
   const base = current && `/projects/${encodeURIComponent(current.slug)}`;
-  const projectItems = base
-    ? [
-        item(`${base}/memories`, "Memories", NotebookTextIcon),
-        item(`${base}/sources`, "Shared sources", FileTextIcon),
-        item(`${base}/members`, "Members", UsersIcon),
-        ...(isAdmin(current.role) ? [item(`${base}/invitations`, "Invitations", UserPlusIcon)] : []),
-        item(`${base}/keys`, "API keys", KeyRoundIcon),
-      ]
-    : [];
+  const profile = item("/profile", "Profile", UserRoundIcon);
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
         <ProjectSwitcher projects={projects} current={current} />
       </SidebarHeader>
       <SidebarContent>
-        {projectItems.length > 0 && <NavGroup label="Project" items={projectItems} />}
+        {base && (
+          <NavGroup
+            items={[
+              item(`${base}/overview`, "Overview", LayoutDashboardIcon),
+              item(`${base}/analytics`, "Analytics", ChartColumnIcon),
+              item(`${base}/savings`, "Savings", ShrinkIcon),
+              item(`${base}/memories`, "Memory", NotebookTextIcon),
+            ]}
+          />
+        )}
+        <NavGroup
+          label="More"
+          items={
+            base
+              ? [
+                  profile,
+                  // A source page is reached from Search, so Search stays marked there.
+                  item(`${base}/search`, "Search", SearchIcon, [`${base}/sources`]),
+                  item(`${base}/sessions`, "Sessions", MessagesSquareIcon),
+                  item(`${base}/activity`, "Activity", CloudUploadIcon),
+                  item(`${base}/settings`, "Settings", SettingsIcon),
+                ]
+              : [profile]
+          }
+        />
+        {base && current && isAdmin(current.role) && <NavGroup label="Owner" items={[item(`${base}/admin`, "Admin", ShieldUserIcon)]} />}
         {user.superadmin && (
           <NavGroup
             label="Platform admin"
@@ -41,6 +73,7 @@ export function AppSidebar({ user, projects, current }: { user: User; projects: 
         )}
       </SidebarContent>
       <SidebarFooter>
+        <ThemeMenu />
         <NavUser user={user} />
       </SidebarFooter>
       <SidebarRail />

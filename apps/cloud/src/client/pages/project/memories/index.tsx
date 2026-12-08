@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { ItemList } from "@/components/item-list";
 import { useProject } from "@/components/project-layout";
 import { Failure, Loading } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
@@ -7,18 +6,19 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { type Memory, useApi } from "@/lib/api";
-import { by, day } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import { MemoryList } from "./memory-list";
 
 export default function MemoriesPage() {
   const { base } = useProject();
   const { signedOut: onSignedOut } = useSession();
-  const [draft, setDraft] = useState("");
-  const [query, setQuery] = useState("");
+  // ?q= comes from links elsewhere in the console (Activity links a memory by its key).
+  const [query, setQuery] = useState(() => new URLSearchParams(location.search).get("q")?.trim() ?? "");
+  const [draft, setDraft] = useState(query);
   const [state, retry] = useApi<{ memories: Memory[] }>(`${base}/memories${query ? `?q=${encodeURIComponent(query)}` : ""}`, onSignedOut);
   return (
     <section aria-labelledby="memories-title">
-      <h2 id="memories-title">Memories</h2>
+      <h2 id="memories-title">Memory</h2>
       <form
         role="search"
         onSubmit={(e) => {
@@ -52,26 +52,12 @@ export default function MemoriesPage() {
       {state.status === "error" && <Failure error={state.error} onRetry={retry} />}
       {state.status === "ok" &&
         (state.data.memories.length ? (
-          <ItemList>
-            {state.data.memories.map((m) => (
-              <li key={m.key}>
-                <p className="font-semibold">
-                  <code>{m.key}</code>
-                </p>
-                <p className="text-muted-foreground">
-                  Updated {day(m.updated_at)}
-                  {by(m.author)}
-                  {m.tags.length > 0 && <> · tags: {m.tags.join(", ")}</>}
-                </p>
-                <p className="whitespace-pre-wrap wrap-anywhere">{m.content}</p>
-              </li>
-            ))}
-          </ItemList>
+          <MemoryList memories={state.data.memories} />
         ) : (
           <Alert className="wrap-anywhere">
             {query
               ? `No memories match "${query}". Try fewer words, or show recent memories.`
-              : "No memories yet. An agent saves one with sieve_remember, from a local sieve with cloud sync or through /mcp with an API key from the API keys tab."}
+              : "No memories yet. An agent saves one with sieve_remember, from a local sieve with cloud sync or through /mcp with an API key from Settings."}
           </Alert>
         ))}
     </section>

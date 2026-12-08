@@ -8,7 +8,7 @@ import { PROJECT_KEY } from "@/lib/session";
 export default function HomePage() {
   useEffect(() => {
     const last = sessionStorage.getItem(PROJECT_KEY);
-    navigate(last ? `/projects/${encodeURIComponent(last)}/memories` : "/projects", { replace: true });
+    navigate(last ? `/projects/${encodeURIComponent(last)}/overview` : "/projects", { replace: true });
   }, []);
   return (
     <Page>

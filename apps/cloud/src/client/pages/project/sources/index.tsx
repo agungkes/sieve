@@ -11,6 +11,7 @@ import { useSession } from "@/lib/session";
 
 const sourceHref = (slug: string, sourceId: string) => `/projects/${encodeURIComponent(slug)}/sources/${encodeURIComponent(sourceId)}`;
 
+/** The project's shared sources; Search shows this list while there is no query. */
 export default function SourcesPage() {
   const { project, base } = useProject();
   const { signedOut } = useSession();
@@ -22,7 +23,7 @@ export default function SourcesPage() {
   }, [state.status]);
   return (
     <section aria-labelledby="sources-title">
-      <h2 id="sources-title">Shared sources</h2>
+      <h3 id="sources-title">Shared sources</h3>
       {state.status === "loading" && <Loading what="shared sources" />}
       {state.status === "error" && <Failure error={state.error} onRetry={retry} />}
       {state.status === "ok" &&
