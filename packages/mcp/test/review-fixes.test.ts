@@ -53,11 +53,10 @@ describe("tool ergonomics", () => {
     );
   });
 
-  test("queries and query are both accepted, as a string or a list", () => {
-    expect(toQueries({ queries: "a" })).toEqual(["a"]);
-    expect(toQueries({ query: ["b", " c "] })).toEqual(["b", "c"]);
-    expect(toQueries({ queries: ["a"], query: "b" })).toEqual(["a", "b"]);
-    expect(toQueries({})).toEqual([]);
+  test("queries accepts a string or a list", () => {
+    expect(toQueries("a")).toEqual(["a"]);
+    expect(toQueries(["b", " c ", ""])).toEqual(["b", "c"]);
+    expect(toQueries(undefined)).toEqual([]);
   });
 
   test("discover 'all' is a compact list; a keyword returns signatures", () => {
@@ -89,9 +88,15 @@ describe("tools end to end", () => {
       expect(refused.content[0]!.text).toContain("does not index");
 
       await call("sieve_index", { text: "# Deploy\nRoll back with wrangler rollback", label: "runbook" });
-      expect((await call("sieve_search", { query: "rollback" })).content[0]!.text).toContain("runbook");
+      expect((await call("sieve_search", { queries: "rollback" })).content[0]!.text).toContain("runbook");
       expect((await call("sieve_search", {})).isError).toBe(true);
-      expect((await call("sieve_batch", { commands: ["echo needle-in-output"], query: "needle" })).content[0]!.text).toContain("needle-in-output");
+      const old = await call("sieve_search", { query: "rollback" });
+      expect(old.isError).toBe(true);
+      expect(old.content[0]!.text).toContain("queries");
+      const { tools } = await client.listTools();
+      expect(tools.length).toBe(10);
+      expect(JSON.stringify(tools)).not.toContain("$schema");
+      expect((await call("sieve_batch", { commands: ["echo needle-in-output"], queries: "needle" })).content[0]!.text).toContain("needle-in-output");
       expect((await call("sieve_stats", {})).content[0]!.text).toContain("counts what sieve can see");
     } finally {
       await client.close();

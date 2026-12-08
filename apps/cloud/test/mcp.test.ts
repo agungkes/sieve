@@ -27,6 +27,7 @@ describe("remote MCP", () => {
     const client = await connect(env, await addKey(env, "p"));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(["sieve_index", "sieve_recall", "sieve_remember", "sieve_search", "sieve_stats"]);
+    expect(JSON.stringify(tools)).not.toContain("$schema");
     const props = (name: string) => tools.find((t) => t.name === name)!.inputSchema.properties as Record<string, any>;
     expect(props("sieve_remember").key.description).toContain("Stable identifier");
     expect(props("sieve_search").limit).toMatchObject({ description: "Hits per query", default: 5, minimum: 1, maximum: 50 });
@@ -75,7 +76,7 @@ describe("remote MCP", () => {
     expect(scoped).not.toContain("rollback-note");
     expect(scoped).toContain('## "wrangler rollback"');
     expect((await call(client, "sieve_search", { queries: ["zzzz-nothing"] })).text).toBe('## "zzzz-nothing": no matches');
-    expect((await call(client, "sieve_search", { query: "rollback" })).text).toBe(both);
+    expect((await call(client, "sieve_search", { queries: "rollback" })).text).toBe(both);
     expect((await call(client, "sieve_search", { queries: "rollback" })).text).toBe(both);
     expect((await call(client, "sieve_search", { queries: Array.from({ length: 11 }, (_, i) => `q${i}`) })).isError).toBe(true);
   });

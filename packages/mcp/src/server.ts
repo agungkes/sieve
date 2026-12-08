@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { relative } from "node:path";
 import * as z from "zod";
-import { byteLen, formatMemories, htmlToMarkdown, truncateBytes } from "@agungkes/sieve-core";
+import { byteLen, compactToolSchemas, formatMemories, htmlToMarkdown, truncateBytes } from "@agungkes/sieve-core";
 import { EVENT_BODY_BYTES, recordEvent } from "./session/events";
 import { redact } from "./session/redact";
 import { describeEvent, latestSession, summarizeSession } from "./session/summary";
@@ -19,9 +19,8 @@ import { formatSyncStatus, memoryEvent } from "./sync/worker";
 
 const queryInput = z.union([z.string().min(1), z.array(z.string().min(1))]);
 
-/** `queries` and `query` both accept a string or a list; agents mix them up. */
-export const toQueries = (args: { queries?: string | string[]; query?: string | string[] }): string[] =>
-  [args.queries ?? [], args.query ?? []].flat().map((q) => q.trim()).filter(Boolean);
+export const toQueries = (queries: string | string[] | undefined): string[] =>
+  [queries ?? []].flat().map((q) => q.trim()).filter(Boolean);
 
 /** Label for an indexed sieve_execute output: the intent, else the script's first comment, else its first real line. */
 export function executionLabel(language: string, code: string, intent?: string): string {
@@ -128,12 +127,12 @@ export function createSieveServer(project: Project): McpServer {
     sieve_execute: (a) => executionLabel(a.language, a.code, a.intent),
     sieve_batch: (a) => a.commands.join("; "),
     sieve_index: (a) => a.url ?? a.path ?? a.label ?? "text",
-    sieve_search: (a) => toQueries(a).join(" | "),
+    sieve_search: (a) => toQueries(a.queries).join(" | "),
     sieve_stats: () => "",
     sieve_remember: (a) => a.key,
     sieve_recall: (a) => a.query ?? "(recent)",
   };
-  const register = server.registerTool.bind(server);
+  const register = compactToolSchemas(server).registerTool.bind(server);
   server.registerTool = ((name: string, config: unknown, cb: (args: any, ctx: any) => Promise<any>) =>
     register(name, config as never, (async (args: any, ctx: any) => {
       const result = await cb(args, ctx);
@@ -196,12 +195,11 @@ export function createSieveServer(project: Project): McpServer {
       inputSchema: z.object({
         commands: z.array(z.string().min(1)).min(1),
         queries: queryInput.optional().describe("One query or a list"),
-        query: queryInput.optional().describe("Same as queries"),
       }),
     },
-    tool(async (args: { commands: string[]; queries?: string | string[]; query?: string | string[] }) => {
+    tool(async (args: { commands: string[]; queries?: string | string[] }) => {
       const { commands } = args;
-      const queries = toQueries(args);
+      const queries = toQueries(args.queries);
       let raw = 0;
       const sourceIds: string[] = [];
       const status: string[] = [];
@@ -291,15 +289,14 @@ export function createSieveServer(project: Project): McpServer {
       description:
         "Search indexed output, files, pages and memories, by words or exact symbols and paths. Snippets up to 800 bytes.",
       inputSchema: z.object({
-        queries: queryInput.optional().describe("One query or a list"),
-        query: queryInput.optional().describe("Same as queries"),
+        queries: queryInput.describe("One query or a list"),
         source_id: z.string().optional(),
         limit: z.number().int().min(1).max(50).default(5).describe("Hits per query"),
       }),
     },
-    tool((args: { queries?: string | string[]; query?: string | string[]; source_id?: string; limit: number }) => {
+    tool((args: { queries: string | string[]; source_id?: string; limit: number }) => {
       const { source_id, limit } = args;
-      const queries = toQueries(args);
+      const queries = toQueries(args.queries);
       if (!queries.length) throw new Error("Pass queries (a string or a list of strings)");
       const sourceIds = source_id ? [source_id] : undefined;
       const out = queries.map((q) => formatHits(q, search(db, q, { sourceIds, limit }))).join("\n\n");

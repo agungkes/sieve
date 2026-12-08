@@ -3,6 +3,7 @@ import {
   byteLen,
   type ChunksPayload,
   chunkMarkdown,
+  compactToolSchemas,
   formatHits,
   formatMemories,
   htmlToMarkdown,
@@ -21,14 +22,14 @@ const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 /** Built per request by the handler factory, so every tool is bound to the API key's project. */
 export function createMcpServer(db: Db, who: Principal): McpServer {
   const { projectId, projectSlug, userId } = who;
-  const server = new McpServer(
+  const server = compactToolSchemas(new McpServer(
     { name: "sieve", version: pkg.version },
     {
       instructions:
         `Remote sieve for project "${projectSlug}". Save durable facts (decisions, conventions, gotchas) with sieve_remember ` +
         "and check sieve_recall before re-investigating. Shared docs indexed by any teammate are searchable with sieve_search.",
     },
-  );
+  ));
 
   server.registerTool(
     "sieve_remember",
@@ -69,17 +70,15 @@ export function createMcpServer(db: Db, who: Principal): McpServer {
     "sieve_search",
     {
       description:
-        "Search shared sources and memories with dual FTS5 (Porter for concepts, trigram for exact symbols/paths) fused by RRF. Snippets are capped at 800 bytes.",
+        "Search shared sources and memories, by words or exact symbols and paths. Snippets up to 800 bytes.",
       inputSchema: z.object({
-        // `query` is accepted too because agents mix the two up (the local server does the same).
-        queries: z.union([z.string().min(1), z.array(z.string().min(1))]).optional().describe("One query or a list (at most 10)"),
-        query: z.union([z.string().min(1), z.array(z.string().min(1))]).optional().describe("Same as queries"),
+        queries: z.union([z.string().min(1), z.array(z.string().min(1))]).describe("One query or a list (at most 10)"),
         source_id: z.string().optional(),
         limit: z.number().int().min(1).max(50).default(5).describe("Hits per query"),
       }),
     },
-    async ({ queries: many, query, source_id, limit }) => {
-      const queries = [many ?? [], query ?? []].flat().map((q) => q.trim()).filter(Boolean);
+    async ({ queries: many, source_id, limit }) => {
+      const queries = [many].flat().map((q) => q.trim()).filter(Boolean);
       if (!queries.length) throw new Error("Pass queries (a string or a list of strings)");
       // 4 D1 queries per search at most; 10 keeps a call under the 50-query request limit.
       if (queries.length > 10) throw new Error("At most 10 queries per call");
