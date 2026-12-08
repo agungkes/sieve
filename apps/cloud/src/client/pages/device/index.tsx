@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { AuthForm } from "@/components/auth-form";
+import { AuthLayout } from "@/components/auth-layout";
 import { Page } from "@/components/page";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -19,11 +20,9 @@ export default function DevicePage() {
   const me = state.status === "ok" ? state.data?.user : undefined;
   if (!me) {
     return (
-      <Page narrow>
-        <h1>Sign in to sieve CLI</h1>
-        <p>Sign in to approve the login you started with sieve login.</p>
+      <AuthLayout title="Sign in to sieve CLI" description="Sign in to approve the login you started with sieve login.">
         <AuthForm mode="in" onSignedIn={reload} />
-      </Page>
+      </AuthLayout>
     );
   }
   return <Approve email={me.email} signOut={signOut} />;

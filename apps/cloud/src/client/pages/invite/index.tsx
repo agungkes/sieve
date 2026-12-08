@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AuthForm } from "@/components/auth-form";
+import { AuthLayout } from "@/components/auth-layout";
 import { Page } from "@/components/page";
 import { Loading } from "@/components/status";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -17,11 +18,9 @@ export default function InvitePage({ id }: { id: string }) {
   const me = state.status === "ok" ? state.data?.user : undefined;
   if (!me) {
     return (
-      <Page narrow>
-        <h1>sieve cloud</h1>
-        <p>Sign in, or create an account, to use this invite link.</p>
+      <AuthLayout title="Project invitation" description="Sign in, or create an account, to use this invite link.">
         <AuthForm mode="up" invitationId={id} onSignedIn={reload} />
-      </Page>
+      </AuthLayout>
     );
   }
   return <Invitation id={id} email={me.email} signOut={signOut} />;

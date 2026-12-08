@@ -45,7 +45,7 @@ export function AuthForm({ mode, invitationId, onSignedIn }: { mode: "in" | "up"
   const toggleLabel = signingUp ? "I already have an account" : "Create an account";
   const toggleStyle = buttonVariants({ variant: "link", size: "inline" });
   const toggle = invitationId ? (
-    <Button variant="link" size="inline" onClick={() => setCurrent(signingUp ? "in" : "up")}>
+    <Button type="button" variant="link" size="inline" onClick={() => setCurrent(signingUp ? "in" : "up")}>
       {toggleLabel}
     </Button>
   ) : (
@@ -56,7 +56,6 @@ export function AuthForm({ mode, invitationId, onSignedIn }: { mode: "in" | "up"
 
   return (
     <form onSubmit={submit} noValidate>
-      <h2>{signingUp ? "Create your account" : "Sign in"}</h2>
       <FieldGroup>
         {signingUp && (
           <Field>
@@ -83,12 +82,15 @@ export function AuthForm({ mode, invitationId, onSignedIn }: { mode: "in" | "up"
           </FieldDescription>
         </Field>
         <FieldError id="auth-error">{error}</FieldError>
+        <Field>
+          <Button type="submit" disabled={busy}>
+            {busy ? "Working..." : signingUp ? "Create account" : "Sign in"}
+          </Button>
+          <FieldDescription className="text-center">
+            {canSignUp ? toggle : "New accounts need an invite link from a project owner or admin."}
+          </FieldDescription>
+        </Field>
       </FieldGroup>
-      <Button type="submit" className="mt-4" disabled={busy}>
-        {busy ? "Working..." : signingUp ? "Create account" : "Sign in"}
-      </Button>
-      {canSignUp && <p className="mt-2">{toggle}</p>}
-      {!canSignUp && <p className="mt-2 text-muted-foreground">New accounts need an invite link from a project owner or admin.</p>}
     </form>
   );
 }
