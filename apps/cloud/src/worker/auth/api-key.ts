@@ -10,10 +10,13 @@ export async function sha256Hex(value: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Account keys share the sk_sieve_ prefix (so redaction catches them) but are never valid as project keys. */
+export const ACCOUNT_KEY_PREFIX = `${KEY_PREFIX}acct_`;
+
 /** 32 random bytes, base64url. The plaintext is shown once at creation; only its hash is stored. */
-export function generateKey(): string {
+export function generateKey(prefix = KEY_PREFIX): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return KEY_PREFIX + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return prefix + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 export interface Principal {
@@ -61,3 +64,38 @@ export const requireKey = createMiddleware<AppEnv>(async (c, next) => {
   c.set("who", who);
   await next();
 });
+
+/** A project key for one user; returns the plaintext, which is never stored. */
+export async function mintProjectKey(db: Db, projectId: string, userId: string, label: string): Promise<{ id: string; key: string }> {
+  const key = generateKey();
+  const id = `key_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  await db
+    .prepare("INSERT INTO api_keys (id, key_hash, project_id, label, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(id, await sha256Hex(key), projectId, label, Date.now(), userId)
+    .run();
+  return { id, key };
+}
+
+export interface AccountPrincipal {
+  keyId: string;
+  userId: string;
+}
+
+/** Account key lookup: unrevoked, and the user is not banned. */
+export async function authenticateAccount(db: Db, authorization: string | null): Promise<AccountPrincipal | null> {
+  const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? "")?.[1];
+  if (!token?.startsWith(ACCOUNT_KEY_PREFIX)) return null;
+  const row = await db
+    .prepare(
+      `SELECT k.id, k.user_id, k.last_used_at FROM account_keys k JOIN "user" u ON u.id = k.user_id
+       WHERE k.key_hash = ? AND k.revoked_at IS NULL AND coalesce(u.banned, 0) = 0`,
+    )
+    .bind(await sha256Hex(token))
+    .first<{ id: string; user_id: string; last_used_at: number | null }>();
+  if (!row) return null;
+  const now = Date.now();
+  if (!row.last_used_at || now - row.last_used_at > TOUCH_EVERY_MS) {
+    await db.prepare("UPDATE account_keys SET last_used_at = ? WHERE id = ?").bind(now, row.id).run();
+  }
+  return { keyId: row.id, userId: row.user_id };
+}

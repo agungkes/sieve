@@ -5,6 +5,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { auth } from "@/lib/api";
+import { Machines } from "./machines";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -136,6 +137,7 @@ export default function ProfilePage() {
         <h2 id="password-title">Password</h2>
         <PasswordForm />
       </section>
+      <Machines />
     </>
   );
 }

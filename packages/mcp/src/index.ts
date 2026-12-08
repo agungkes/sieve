@@ -12,9 +12,12 @@ const USAGE = `usage:
   sieve                                      stdio MCP server (through the shared daemon)
   sieve setup [flags]                        connect Claude Code, Cursor and Gemini CLI to sieve (interactive)
   sieve doctor [flags]                       check that everything is wired up correctly
-  sieve login [--cloud-url URL]              sign in through the browser and store an API key for one project
-  sieve logout                               revoke that key and forget it
-  sieve auth status|header|token             show the login; header prints it as an HTTP header (Claude Code headersHelper), token the bare key
+  sieve login [--cloud-url URL]              sign in through the browser (stores a per-machine account key)
+  sieve whoami                               who you are logged in as, your projects, and this folder's link
+  sieve link [--project SLUG] [--name NAME]  sync this repo with a cloud project, creating it if nobody has it yet
+  sieve unlink                               stop syncing this repo
+  sieve logout                               revoke the stored keys and forget them
+  sieve auth status|header|token             offline login status; header/token print this folder's project key
   sieve upgrade [--pull]                     refresh every integration to this version; --pull also updates the checkout
   sieve upgrade --uninstall [--purge-data]   remove sieve from every agent (and delete ~/.sieve)
   sieve daemon                               run the daemon in the foreground
@@ -36,6 +39,14 @@ try {
     await (await import("./setup/login-cli")).runLogin(rest);
   } else if (command === "logout") {
     console.log(await (await import("./setup/login")).logout());
+  } else if (command === "whoami") {
+    const { here } = await import("./setup/login-cli");
+    console.log(await (await import("./setup/login")).whoami(here()));
+  } else if (command === "link") {
+    await (await import("./setup/login-cli")).runLink(rest);
+  } else if (command === "unlink") {
+    const { here } = await import("./setup/login-cli");
+    console.log((await import("./setup/login")).unlink(here()));
   } else if (command === "auth" && (rest[0] === "status" || rest[0] === "header" || rest[0] === "token")) {
     await (await import("./setup/login-cli")).runAuth(rest[0]);
   } else if (command === "doctor") {

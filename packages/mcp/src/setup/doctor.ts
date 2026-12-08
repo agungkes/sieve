@@ -167,7 +167,7 @@ export function sieveEntry(config: Json, agent: Agent, scope: Scope, project: st
   return (projects?.[project]?.mcpServers as Json | undefined)?.[SERVER_NAME] as Json | undefined;
 }
 
-async function entryChecks(agent: Agent, scope: Scope, entry: Json, file: string): Promise<Check[]> {
+async function entryChecks(agent: Agent, scope: Scope, entry: Json, file: string, root: string): Promise<Check[]> {
   const section = AGENT_LABEL[agent];
   const where = `${scope} scope (${tilde(file)})`;
   const checks: Check[] = [];
@@ -177,7 +177,7 @@ async function entryChecks(agent: Agent, scope: Scope, entry: Json, file: string
       checks.push({ section, status: "warn", title: "Gemini entry uses `url` (SSE)", fix: "use `httpUrl` for Streamable HTTP; rerun sieve setup" });
     }
     const base = remoteUrl.replace(/\/+$/, "").replace(/\/mcp$/, "");
-    const probe = await probeRemote(base, cloudAuth({ SIEVE_CLOUD_URL: base, SIEVE_API_KEY: process.env[KEY_VAR] }).key);
+    const probe = await probeRemote(base, cloudAuth({ SIEVE_CLOUD_URL: base, SIEVE_API_KEY: process.env[KEY_VAR] }, root).key);
     checks.push(
       probe.ok
         ? { section, status: "ok", title: `remote MCP at ${new URL(base).host}`, detail: `${where}, ${probe.detail}` }
@@ -207,7 +207,7 @@ async function entryChecks(agent: Agent, scope: Scope, entry: Json, file: string
       checks.push({ section, status: "warn", title: `$${name} is referenced but not set in this shell`, fix: `export ${name}=... in the environment the agent starts from` });
     }
   }
-  const cloud = cloudAuth({ SIEVE_CLOUD_URL: env.SIEVE_CLOUD_URL, SIEVE_API_KEY: process.env[KEY_VAR] });
+  const cloud = cloudAuth({ SIEVE_CLOUD_URL: env.SIEVE_CLOUD_URL, SIEVE_API_KEY: process.env[KEY_VAR] }, root);
   if (cloud.url) {
     const probe = await probeSync(cloud.url, cloud.key);
     checks.push(
@@ -352,7 +352,7 @@ export async function collectChecks(project: string, opts: { e2e?: boolean } = {
       if (entry) {
         configured++;
         if (agent === "claude") claudeServer = true;
-        checks.push(...(await entryChecks(agent, scope, entry, paths.mcpConfig)));
+        checks.push(...(await entryChecks(agent, scope, entry, paths.mcpConfig, realpathSync(project))));
       }
       const rules = await rulesCheck(agent, scope, project);
       if (rules) checks.push(rules);

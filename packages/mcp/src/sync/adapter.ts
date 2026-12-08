@@ -32,12 +32,11 @@ export interface CloudAdapter {
   report(body: ReportRequest): Promise<void>;
 }
 
-/** Returns null when neither SIEVE_CLOUD_URL nor a `sieve login` is set: the server then runs local-only. */
-export function createCloudAdapter(env: NodeJS.ProcessEnv = process.env): CloudAdapter | null {
-  const { url: raw, key } = cloudAuth(env);
+/** Returns null when neither SIEVE_CLOUD_URL nor a `sieve link` for `realRoot` is set: the server then runs local-only. */
+export function createCloudAdapter(env: NodeJS.ProcessEnv = process.env, realRoot?: string): CloudAdapter | null {
+  const { url: raw, key, projectId } = cloudAuth(env, realRoot);
   if (!raw) return null;
   const base = new URL(raw);
-  const projectId = env.SIEVE_PROJECT_ID?.trim() || undefined;
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept: "application/json",

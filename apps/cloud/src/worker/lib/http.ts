@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import * as z from "zod/mini";
-import type { Principal } from "@worker/auth/api-key";
+import type { AccountPrincipal, Principal } from "@worker/auth/api-key";
 import { createAuth, trustedOrigins } from "@worker/auth/better-auth";
 import type { Env } from "@worker/env";
 
@@ -12,7 +12,7 @@ export type Project = { id: string; slug: string; name: string; role: string };
 export type SessionUser = { id: string; name: string; email: string; role: string | null };
 export type AppEnv = {
   Bindings: Env;
-  Variables: { who: Principal; user: SessionUser; project: Project };
+  Variables: { who: Principal; account: AccountPrincipal; user: SessionUser; project: Project };
 };
 
 export const fail = (status: 400 | 401 | 403 | 404 | 405 | 409 | 410 | 413, message: string) => new HTTPException(status, { message });

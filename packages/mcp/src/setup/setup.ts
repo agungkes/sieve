@@ -2,7 +2,7 @@ import * as p from "@clack/prompts";
 import { existsSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { readCredentials } from "../auth/credentials";
+import { readCredentials, readLink } from "../auth/credentials";
 import { type Json, readJson, upsertBlock, writeJson, writeText } from "./files";
 import { probeRemote, probeSync } from "./probe";
 import {
@@ -260,6 +260,7 @@ export async function runSetup(argv: string[]): Promise<void> {
         await p.text({
           message: "sieve cloud URL",
           placeholder: "https://sieve-cloud.<account>.workers.dev",
+          initialValue: readCredentials()?.cloud_url,
           validate: (v) => {
             try {
               normalizeUrl(v ?? "");
@@ -270,43 +271,60 @@ export async function runSetup(argv: string[]): Promise<void> {
         }),
       ),
     );
-    const stored = readCredentials();
     if (process.env[KEY_VAR]) {
       key = process.env[KEY_VAR];
-    } else if (stored && loggedInTo(cloudUrl)) {
-      p.log.info(`Using your sieve login: project ${stored.project_name} (${stored.project_id}).`);
-      key = stored.api_key;
-      auth = "login";
     } else {
-      const how = ask(
-        await p.select({
-          message: "How should this machine authenticate?",
-          options: [
-            { value: "login", label: "Log in with the browser", hint: "recommended: creates a key for this machine, no env vars to set" },
-            { value: "paste", label: "Paste an API key", hint: `configs then reference $${KEY_VAR}` },
-          ],
-        }),
-      );
-      if (how === "login") {
-        const { loginInteractive } = await import("./login-cli");
-        key = (await loginInteractive(cloudUrl)).api_key;
-        auth = "login";
-      } else {
-        key = ask(
-          await p.password({
-            message: `API key for this project (from the sieve console). Used only to test the connection; configs reference $${KEY_VAR}.`,
-            validate: (v) => (v?.startsWith("sk_sieve_") ? undefined : "keys start with sk_sieve_"),
+      const { here, linkInteractive, loginInteractive } = await import("./login-cli");
+      let creds = loggedInTo(cloudUrl) ? readCredentials() : null;
+      if (creds) p.log.info(`Logged in as ${creds.user.name} <${creds.user.email}>.`);
+      else {
+        const how = ask(
+          await p.select({
+            message: "How should this machine authenticate?",
+            options: [
+              { value: "login", label: "Log in with the browser", hint: "recommended: no keys to copy, no env vars to set" },
+              { value: "paste", label: "Paste an API key", hint: `configs then reference $${KEY_VAR}` },
+            ],
           }),
         );
+        if (how === "login") creds = await loginInteractive(cloudUrl);
+        else {
+          key = ask(
+            await p.password({
+              message: `API key for this project (from the sieve console). Used only to test the connection; configs reference $${KEY_VAR}.`,
+              validate: (v) => (v?.startsWith("sk_sieve_") ? undefined : "keys start with sk_sieve_"),
+            }),
+          );
+        }
+      }
+      if (creds) {
+        auth = "login";
+        const root = here();
+        if (!readLink(root) && ask(await p.confirm({ message: "Sync this repo with a sieve cloud project? (sieve link; creates it if nobody has it yet)", initialValue: true }))) {
+          try {
+            await linkInteractive(root);
+          } catch (e) {
+            p.log.warn(`Not linked: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        const linked = readLink(root);
+        key = linked ? readCredentials()?.projects[linked.project_id]?.api_key : undefined;
+        if (!key) p.log.info("A repo syncs once you run sieve link in it; other repos stay local.");
       }
     }
-    const spin = p.spinner();
-    spin.start("Testing the connection");
-    const result = mode === "remote" ? await probeRemote(cloudUrl, key) : await probeSync(cloudUrl, key);
-    spin.stop(result.ok ? `Connected: ${result.detail}` : `Connection failed: ${result.detail}`);
-    if (!result.ok && !ask(await p.confirm({ message: "Write the configuration anyway?", initialValue: false }))) {
-      p.cancel("Nothing was changed.");
+    if (!key && mode === "remote") {
+      p.cancel("Remote mode needs a linked project or an API key. Run sieve link here, then sieve setup again.");
       return;
+    }
+    if (key) {
+      const spin = p.spinner();
+      spin.start("Testing the connection");
+      const result = mode === "remote" ? await probeRemote(cloudUrl, key) : await probeSync(cloudUrl, key);
+      spin.stop(result.ok ? `Connected: ${result.detail}` : `Connection failed: ${result.detail}`);
+      if (!result.ok && !ask(await p.confirm({ message: "Write the configuration anyway?", initialValue: false }))) {
+        p.cancel("Nothing was changed.");
+        return;
+      }
     }
   }
 

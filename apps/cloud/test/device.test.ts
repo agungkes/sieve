@@ -17,7 +17,7 @@ async function cli(env: TestEnv, method: string, path: string, body?: unknown, t
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
 
-test("sieve login: device code, browser approval, then a project API key minted with the session token", async () => {
+test("sieve login: device code, browser approval, an account key, then whoami and link", async () => {
   const env = createTestEnv();
   const owner = await user(env, "owner@cli.dev");
   await createProject(env, owner, "alpha");
@@ -41,17 +41,44 @@ test("sieve login: device code, browser approval, then a project API key minted 
   expect(granted.status).toBe(200);
   const token: string = granted.body.access_token;
 
-  const listed = await cli(env, "GET", "/api/projects", undefined, token);
-  expect(listed.body.projects.map((p: { slug: string }) => p.slug)).toEqual(["alpha", "beta"]);
-  const minted = await cli(env, "POST", "/api/projects/beta/keys", { label: "sieve CLI on laptop" }, token);
+  const minted = await cli(env, "POST", "/api/account-keys", { label: "laptop" }, token);
   expect(minted.status).toBe(201);
-  expect(minted.body.key).toStartWith("sk_sieve_");
-  expect((await cli(env, "GET", "/v1/sync/pull", undefined, minted.body.key)).status).toBe(200);
-
+  const accountKey: string = minted.body.key;
+  expect(accountKey).toStartWith("sk_sieve_acct_");
   expect((await cli(env, "POST", "/api/auth/sign-out", {}, token)).status).toBe(200);
   expect((await cli(env, "GET", "/api/projects", undefined, token)).status).toBe(401);
-  // The key outlives the login session.
-  expect((await cli(env, "GET", "/v1/sync/pull", undefined, minted.body.key)).status).toBe(200);
+
+  // An account key is not a project key, and a project key is not an account key.
+  expect((await cli(env, "GET", "/v1/sync/pull", undefined, accountKey)).status).toBe(401);
+  const who = await cli(env, "GET", "/v1/account", undefined, accountKey);
+  expect(who.body.user.email).toBe("owner@cli.dev");
+  expect(who.body.projects.map((p: { slug: string }) => p.slug)).toEqual(["alpha", "beta"]);
+  // ...nor a console session: account keys cannot reach better-auth or console routes.
+  expect((await cli(env, "GET", "/api/projects", undefined, accountKey)).status).toBe(401);
+
+  const joined = await cli(env, "POST", "/v1/account/projects", { slug: "beta", label: "sieve CLI on laptop" }, accountKey);
+  expect(joined.status).toBe(200);
+  expect(joined.body).toMatchObject({ created: false, project: { slug: "beta", role: "owner" } });
+  expect((await cli(env, "GET", "/v1/sync/pull", undefined, joined.body.key)).status).toBe(200);
+
+  const created = await cli(env, "POST", "/v1/account/projects", { slug: "my-repo-1a2b3c4d", name: "my-repo", label: "sieve CLI on laptop" }, accountKey);
+  expect(created.status).toBe(201);
+  expect(created.body).toMatchObject({ created: true, project: { slug: "my-repo-1a2b3c4d", name: "my-repo", role: "owner" } });
+  expect((await cli(env, "GET", "/v1/sync/pull", undefined, created.body.key)).status).toBe(200);
+
+  const stranger = await user(env, "stranger@cli.dev");
+  await createProject(env, stranger, "theirs");
+  const refused = await cli(env, "POST", "/v1/account/projects", { slug: "theirs", label: "x" }, accountKey);
+  expect(refused.status).toBe(403);
+  expect(refused.body.error).toContain("ask one of its owners");
+  expect((await cli(env, "POST", "/v1/account/projects", { slug: "bad slug!", label: "x" }, accountKey)).status).toBe(400);
+
+  const keys = (await call(env, owner, "GET", "/api/account-keys")).body.keys;
+  expect(keys.map((k: { label: string }) => k.label)).toEqual(["laptop"]);
+  expect((await cli(env, "DELETE", "/v1/account/key", undefined, accountKey)).status).toBe(200);
+  expect((await cli(env, "GET", "/v1/account", undefined, accountKey)).status).toBe(401);
+  // Project keys minted through it keep working until revoked themselves.
+  expect((await cli(env, "GET", "/v1/sync/pull", undefined, created.body.key)).status).toBe(200);
 }, 15_000);
 
 test("a cookie request with a bearer header but no trusted Origin mints nothing", async () => {

@@ -77,16 +77,19 @@ test("a local server reports daily usage and session digests, re-sending only wh
   }
 });
 
-test("sieve login stores a project key that sync then uses without env vars, and logout revokes it", async () => {
-  const { login, logout } = await import("@agungkes/sieve/src/setup/login");
+test("sieve login, whoami and link: a repo gets its own cloud project, created on first link, and logout revokes every key", async () => {
+  const { link, login, logout, whoami } = await import("@agungkes/sieve/src/setup/login");
   const { readCredentials } = await import("@agungkes/sieve/src/auth/credentials");
-  const { call, createProject, user } = await import("./helpers");
+  const { call, user } = await import("./helpers");
+  const { realpathSync } = await import("node:fs");
   const env = createTestEnv();
   const server = Bun.serve({ port: 0, fetch: (req) => worker.fetch(req, env) });
   const cloudUrl = server.url.href.replace(/\/$/, "");
   const owner = await user(env, "cli-owner@test.dev");
-  await createProject(env, owner, "first");
-  await createProject(env, owner, "second");
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "my-repo-")));
+  const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t.dev", ...args], { cwd: repo });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "first");
   try {
     let shownUrl = "";
     const creds = await login(cloudUrl, {
@@ -95,22 +98,31 @@ test("sieve login stores a project key that sync then uses without env vars, and
         // Plays the browser: the signed-in owner opens the code (which claims it), then approves it.
         void call(env, owner, "GET", `/api/auth/device?user_code=${code}`).then(() => call(env, owner, "POST", "/api/auth/device/approve", { userCode: code }));
       },
-      choose: async (projects) => projects.find((p) => p.slug === "second")!,
     });
     expect(shownUrl).toContain("/device?user_code=");
-    expect(creds).toMatchObject({ cloud_url: cloudUrl, project_id: "second" });
-    expect(readCredentials()?.api_key).toBe(creds.api_key);
-    // The login session was signed out; only the API key remains.
+    expect(creds).toMatchObject({ cloud_url: cloudUrl, user: { email: "cli-owner@test.dev" }, projects: {} });
+    // The login session was signed out; only the owner's own console session remains.
     expect(env.sqlite.query("SELECT count(*) AS n FROM session WHERE userId = (SELECT id FROM user WHERE email = 'cli-owner@test.dev')").get()).toEqual({ n: 1 });
 
-    const adapter = createCloudAdapter({})!;
-    expect(adapter.host).toBe(new URL(cloudUrl).host);
+    expect(await whoami(repo)).toContain("This folder is not linked");
+    expect(createCloudAdapter({}, repo)).toBeNull();
+
+    const first = await link(repo);
+    expect(first.created).toBe(true);
+    expect(first.project.slug).toMatch(/^my-repo-[\w]+-[0-9a-f]{8}$/);
+    expect((await link(repo)).created).toBe(false);
+    expect(Object.keys(readCredentials()!.projects)).toEqual([first.project.slug]);
+    expect(await whoami(repo)).toContain(`This folder syncs with project ${first.project.slug}`);
+
+    const adapter = createCloudAdapter({}, repo)!;
+    expect(adapter.projectId).toBe(first.project.slug);
     expect((await adapter.pull()).events).toEqual([]);
 
-    expect(await logout()).toContain("Logged out");
+    const projectKey = readCredentials()!.projects[first.project.slug]!.api_key;
+    expect(await logout()).toBe(`Logged out of ${new URL(cloudUrl).host}.`);
     expect(readCredentials()).toBeNull();
-    const revoked = await fetch(`${cloudUrl}/v1/sync/pull`, { headers: { authorization: `Bearer ${creds.api_key}` } });
-    expect(revoked.status).toBe(401);
+    expect((await fetch(`${cloudUrl}/v1/sync/pull`, { headers: { authorization: `Bearer ${projectKey}` } })).status).toBe(401);
+    expect((await fetch(`${cloudUrl}/v1/account`, { headers: { authorization: `Bearer ${creds.account_key}` } })).status).toBe(401);
   } finally {
     server.stop(true);
   }

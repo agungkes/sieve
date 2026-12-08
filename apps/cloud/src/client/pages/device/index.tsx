@@ -96,7 +96,8 @@ function Approve({ email, signOut }: { email: string; signOut: (to?: string) => 
             shows the code <strong className="font-mono">{step.code}</strong>.
           </p>
           <p className="mt-2 text-muted-foreground">
-            After approval the CLI asks which project to use and creates an API key for it, then ends this login session.
+            After approval the CLI stores a key for this machine that can list your projects and link repos to them, then ends this login
+            session. You can log the machine out later under Profile.
           </p>
           <FieldError id="answer-error" className="mt-2">
             {error}
@@ -115,7 +116,7 @@ function Approve({ email, signOut }: { email: string; signOut: (to?: string) => 
         <Alert variant={step.approved ? "default" : "destructive"}>
           <AlertTitle>{step.approved ? "Approved." : "Denied."}</AlertTitle>
           <AlertDescription>
-            {step.approved ? "Go back to your terminal to pick a project. You can close this tab." : "The terminal will report that the login was refused."}
+            {step.approved ? "Go back to your terminal. You can close this tab." : "The terminal will report that the login was refused."}
           </AlertDescription>
         </Alert>
       )}

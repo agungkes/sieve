@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import * as z from "zod/mini";
-import { generateKey, sha256Hex } from "@worker/auth/api-key";
+import { mintProjectKey } from "@worker/auth/api-key";
 import { isSuperadmin } from "@worker/auth/better-auth";
 import { findMemories, getSource, listSources, projectStats, searchShared } from "@worker/db/store";
 import { type AppEnv, fail, type Project, parse, readJson, sameOrigin, session } from "@worker/lib/http";
@@ -138,13 +138,7 @@ projects.get("/keys", async (c) => {
 
 projects.post("/keys", async (c) => {
   const { label } = parse(z.object({ label: z.string().check(z.maxLength(100)) }), await readJson(c));
-  const key = generateKey();
-  const id = `key_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
-  await c.env.DB.prepare(
-    "INSERT INTO api_keys (id, key_hash, project_id, label, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(id, await sha256Hex(key), c.get("project").id, label.trim(), Date.now(), c.get("user").id)
-    .run();
+  const { id, key } = await mintProjectKey(c.env.DB, c.get("project").id, c.get("user").id, label.trim());
   return c.json({ id, label: label.trim(), key }, 201);
 });
 

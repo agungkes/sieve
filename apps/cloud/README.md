@@ -201,9 +201,17 @@ Who wrote what is recorded on the server from the key: `events.author_id`, `memo
 1. The CLI calls `POST /api/auth/device/code` and opens `/device?user_code=...` in the browser.
 2. The signed-in user checks the code on the console's `/device` page and approves (the page calls `GET /api/auth/device`, which claims the code for that session, then `POST /api/auth/device/approve`).
 3. The CLI polls `POST /api/auth/device/token` and receives a session token. With the `bearer` plugin that token works as `Authorization: Bearer`; console routes skip the Origin check only for bearer requests without cookies, which a browser cannot forge.
-4. The CLI lists the user's projects (`GET /api/projects`), asks which one to use when there are several, creates a key labelled `sieve CLI on <hostname>`, revokes the key from a previous login on that machine, and signs the session out.
+4. The CLI creates an account key (`POST /api/account-keys`, label `sieve CLI on <hostname>`) and signs the session out.
 
-`DELETE /v1/key` lets a key revoke itself (`sieve logout`). The trade-off of the bearer plugin: while the CLI holds the session token (seconds), that token can call any better-auth endpoint for the account.
+Account keys (`sk_sieve_acct_...`, table `account_keys`, migration `0009`) are per user and machine. They cannot authenticate as a project key, a console session or against better-auth. They work only on:
+
+| Route | What it does |
+|---|---|
+| `GET /v1/account` | `sieve whoami`: the user and their projects. |
+| `POST /v1/account/projects` | `sieve link`: `{ slug, name?, label }`. Joins the project if the user is a member, creates it with the user as owner if the slug is free, refuses (403) if it belongs to others. Returns a new project key. |
+| `DELETE /v1/account/key` | The account key revokes itself (`sieve logout`). |
+
+The console's Profile page lists them as signed-in machines and can revoke them (`GET`/`DELETE /api/account-keys`). `DELETE /v1/key` lets a project key revoke itself. The trade-off of the bearer plugin: while the CLI holds the session token (seconds), that token can call any better-auth endpoint for the account.
 
 The repo's key script keeps two emergency tools; it does not create keys:
 

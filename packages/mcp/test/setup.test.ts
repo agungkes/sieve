@@ -173,15 +173,28 @@ describe("doctor", () => {
 });
 
 describe("sieve login credentials", () => {
-  test("env wins, the stored key only goes to its own cloud, and login configs carry no secrets", async () => {
-    const { cloudAuth, removeCredentials, writeCredentials } = await import("../src/auth/credentials");
+  test("only linked folders sync, env wins, the stored key only goes to its own cloud, and login configs carry no secrets", async () => {
+    const { cloudAuth, removeCredentials, removeLink, writeCredentials, writeLink } = await import("../src/auth/credentials");
     const { mcpEntry } = await import("../src/setup/targets");
-    writeCredentials({ cloud_url: "https://cloud.example", project_id: "p", project_name: "P", api_key: "sk_sieve_stored", key_id: "key_1", created_at: 1 });
+    const linked = realpathSync(mkdtempSync(join(tmpdir(), "sieve-linked-")));
+    const other = realpathSync(mkdtempSync(join(tmpdir(), "sieve-unlinked-")));
+    writeCredentials({
+      cloud_url: "https://cloud.example",
+      account_key: "sk_sieve_acct_x",
+      account_key_id: "acct_1",
+      user: { name: "Dev", email: "dev@example.com" },
+      created_at: 1,
+      projects: { "repo-1a2b3c4d": { api_key: "sk_sieve_project", key_id: "key_1", name: "repo" } },
+    });
+    writeLink(linked, { cloud_url: "https://cloud.example", project_id: "repo-1a2b3c4d" });
+    const synced = { url: "https://cloud.example", key: "sk_sieve_project", projectId: "repo-1a2b3c4d" };
     try {
-      expect(cloudAuth({})).toEqual({ url: "https://cloud.example", key: "sk_sieve_stored" });
-      expect(cloudAuth({ SIEVE_API_KEY: "${SIEVE_API_KEY}" })).toEqual({ url: "https://cloud.example", key: "sk_sieve_stored" });
-      expect(cloudAuth({ SIEVE_API_KEY: "sk_sieve_env" }).key).toBe("sk_sieve_env");
-      expect(cloudAuth({ SIEVE_CLOUD_URL: "https://other.example" })).toEqual({ url: "https://other.example", key: undefined });
+      expect(cloudAuth({}, linked)).toEqual(synced);
+      expect(cloudAuth({}, other)).toEqual({ url: undefined, key: undefined, projectId: undefined });
+      expect(cloudAuth({})).toEqual({ url: undefined, key: undefined, projectId: undefined });
+      expect(cloudAuth({ SIEVE_API_KEY: "${SIEVE_API_KEY}" }, linked)).toEqual(synced);
+      expect(cloudAuth({ SIEVE_API_KEY: "sk_sieve_env" }, linked)).toMatchObject({ key: "sk_sieve_env", projectId: undefined });
+      expect(cloudAuth({ SIEVE_CLOUD_URL: "https://other.example" }, linked)).toMatchObject({ url: "https://other.example", key: undefined });
 
       const local = mcpEntry("claude", { mode: "local", cloudUrl: "https://cloud.example", auth: "login" });
       expect(local.env).toBeUndefined();
@@ -193,6 +206,7 @@ describe("sieve login credentials", () => {
     } finally {
       removeCredentials();
     }
-    expect(cloudAuth({})).toEqual({ url: undefined, key: undefined });
+    expect(cloudAuth({}, linked)).toEqual({ url: undefined, key: undefined, projectId: undefined });
+    removeLink(linked);
   });
 });

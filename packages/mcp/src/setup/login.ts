@@ -1,22 +1,26 @@
 import { hostname } from "node:os";
-import { type Credentials, readCredentials, removeCredentials, writeCredentials } from "../auth/credentials";
+import {
+  type Credentials,
+  type Link,
+  readCredentials,
+  readLink,
+  removeCredentials,
+  removeLink,
+  sameOrigin,
+  writeCredentials,
+  writeLink,
+} from "../auth/credentials";
+import { projectIdentity } from "../paths";
 
 export const CLI_CLIENT_ID = "sieve-cli";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const REQUEST_TIMEOUT_MS = 10_000;
+const machineLabel = () => `sieve CLI on ${hostname()}`;
 
-export interface Project {
+export interface CloudProject {
   slug: string;
   name: string;
   role: string;
-}
-
-export interface LoginIo {
-  /** Shows the code and URL; the default prints them and tries to open a browser. */
-  show(code: string, url: string): void;
-  /** Picks one project when the account has several. */
-  choose(projects: Project[]): Promise<Project>;
-  sleep?: (ms: number) => Promise<void>;
 }
 
 async function call(base: string, path: string, init: { method?: string; body?: unknown; token?: string } = {}): Promise<{ status: number; body: any }> {
@@ -53,14 +57,14 @@ export function openBrowser(url: string): void {
 }
 
 /**
- * `sieve login`: RFC 8628 device flow against the cloud's better-auth. The session token it yields is used only to
- * list projects and mint one API key for this machine, then signed out; the key is what gets stored.
+ * `sieve login`: RFC 8628 device flow against the cloud's better-auth. The session token it yields only mints an
+ * account key for this machine and is then signed out; the account key is what gets stored.
  */
-export async function login(cloudUrl: string, io: LoginIo): Promise<Credentials> {
+export async function login(cloudUrl: string, io: { show(code: string, url: string): void; sleep?: (ms: number) => Promise<void> }): Promise<Credentials> {
   const sleep = io.sleep ?? Bun.sleep;
   const start = await call(cloudUrl, "/api/auth/device/code", { body: { client_id: CLI_CLIENT_ID } });
   if (start.status !== 200) throw new Error(`could not start a login: ${message(start)}`);
-  const { device_code, user_code } = start.body as { device_code: string; user_code: string; verification_uri: string };
+  const { device_code, user_code } = start.body as { device_code: string; user_code: string };
   const verify = new URL(start.body.verification_uri_complete ?? start.body.verification_uri, cloudUrl);
   verify.searchParams.set("user_code", user_code);
   io.show(user_code, verify.href);
@@ -80,46 +84,104 @@ export async function login(cloudUrl: string, io: LoginIo): Promise<Credentials>
     else throw new Error(`login failed: ${message(r)}`);
   }
 
+  let minted: { status: number; body: any };
   try {
-    const listed = await call(cloudUrl, "/api/projects", { token });
-    if (listed.status !== 200) throw new Error(`could not list your projects: ${message(listed)}`);
-    const projects = listed.body.projects as Project[];
-    if (!projects.length) throw new Error(`your account has no project yet; create one at ${new URL("/projects", cloudUrl).href} and run sieve login again`);
-    const project = projects.length === 1 ? projects[0]! : await io.choose(projects);
-    const slug = encodeURIComponent(project.slug);
-    const minted = await call(cloudUrl, `/api/projects/${slug}/keys`, { body: { label: `sieve CLI on ${hostname()}` }, token });
-    if (minted.status !== 201) throw new Error(`could not create an API key: ${message(minted)}`);
-    // A repeat login on this machine replaces its old key instead of leaving it active.
-    const previous = readCredentials();
-    if (previous?.key_id && new URL(previous.cloud_url).origin === new URL(cloudUrl).origin) {
-      await call(cloudUrl, `/api/projects/${encodeURIComponent(previous.project_id)}/keys/${encodeURIComponent(previous.key_id)}`, { method: "DELETE", token }).catch(() => {});
-    }
-    const creds: Credentials = {
-      cloud_url: cloudUrl,
-      project_id: project.slug,
-      project_name: project.name,
-      api_key: minted.body.key,
-      key_id: minted.body.id,
-      created_at: Date.now(),
-    };
-    writeCredentials(creds);
-    return creds;
+    minted = await call(cloudUrl, "/api/account-keys", { body: { label: machineLabel() }, token });
+    if (minted.status !== 201) throw new Error(`could not create an account key: ${message(minted)}`);
   } finally {
     await call(cloudUrl, "/api/auth/sign-out", { body: {}, token }).catch(() => {});
   }
+  const who = await call(cloudUrl, "/v1/account", { token: minted.body.key });
+  if (who.status !== 200) throw new Error(`login worked but the account could not be read: ${message(who)}`);
+
+  // A repeat login keeps the project keys for the same cloud and replaces the old account key.
+  const previous = readCredentials();
+  const same = previous !== null && sameOrigin(previous.cloud_url, cloudUrl);
+  if (same) await call(cloudUrl, "/v1/account/key", { method: "DELETE", token: previous.account_key }).catch(() => {});
+  const creds: Credentials = {
+    cloud_url: cloudUrl,
+    account_key: minted.body.key,
+    account_key_id: minted.body.id,
+    user: { name: who.body.user.name, email: who.body.user.email },
+    created_at: Date.now(),
+    projects: same ? previous.projects : {},
+  };
+  writeCredentials(creds);
+  return creds;
 }
 
-/** `sieve logout`: revokes the stored key on the server (best effort) and deletes it locally. */
+const requireLogin = (): Credentials => {
+  const creds = readCredentials();
+  if (!creds) throw new Error("not logged in; run sieve login");
+  return creds;
+};
+
+/** `sieve whoami`: asks the cloud, so a revoked key shows up as such. */
+export async function whoami(realRoot: string): Promise<string> {
+  const creds = readCredentials();
+  if (!creds) return "Not logged in. Run sieve login.";
+  const host = new URL(creds.cloud_url).host;
+  const r = await call(creds.cloud_url, "/v1/account", { token: creds.account_key });
+  if (r.status === 401) return `The stored login for ${host} was revoked. Run sieve login.`;
+  if (r.status !== 200) throw new Error(`could not reach ${host}: ${message(r)}`);
+  const projects = r.body.projects as CloudProject[];
+  const current = readLink(realRoot);
+  const here = current
+    ? `This folder syncs with project ${current.project_id}${sameOrigin(current.cloud_url, creds.cloud_url) ? "" : ` on ${new URL(current.cloud_url).host}`}.`
+    : "This folder is not linked; run sieve link to sync it.";
+  return [
+    `Logged in to ${host} as ${r.body.user.name} <${r.body.user.email}>.`,
+    projects.length ? `Projects: ${projects.map((p) => `${p.slug} (${p.role})`).join(", ")}` : "No projects yet.",
+    here,
+  ].join("\n");
+}
+
+/** Default cloud project for a folder: its index id, so worktrees and clones of one repo pick the same project. */
+export function defaultSlug(realRoot: string): { slug: string; name: string } {
+  const identity = projectIdentity(realRoot);
+  if (identity.kind !== "commit") {
+    throw new Error("this folder has no git commit yet, so it has no stable project id; commit once, or pass --project <slug>");
+  }
+  return { slug: identity.id, name: identity.id.replace(/-[0-9a-f]{8}$/, "") };
+}
+
+/** `sieve link`: joins or creates the cloud project and stores a project key for this machine. */
+export async function link(realRoot: string, opts: { project?: string; name?: string } = {}): Promise<{ created: boolean; project: CloudProject }> {
+  const creds = requireLogin();
+  const target = opts.project ? { slug: opts.project, name: opts.name ?? opts.project } : defaultSlug(realRoot);
+  const r = await call(creds.cloud_url, "/v1/account/projects", {
+    body: { slug: target.slug, name: opts.name ?? target.name, label: machineLabel() },
+    token: creds.account_key,
+  });
+  if (r.status === 401) throw new Error("the stored login was revoked; run sieve login");
+  if (r.status !== 200 && r.status !== 201) throw new Error(message(r));
+  const project = r.body.project as CloudProject;
+  const old = creds.projects[project.slug];
+  if (old) await call(creds.cloud_url, "/v1/key", { method: "DELETE", token: old.api_key }).catch(() => {});
+  creds.projects[project.slug] = { api_key: r.body.key, key_id: r.body.key_id, name: project.name };
+  writeCredentials(creds);
+  writeLink(realRoot, { cloud_url: creds.cloud_url, project_id: project.slug } satisfies Link);
+  return { created: r.body.created, project };
+}
+
+/** `sieve unlink`: this project stops syncing; the project key stays stored for a later `sieve link`. */
+export function unlink(realRoot: string): string {
+  const current = readLink(realRoot);
+  if (!current) return "This folder is not linked.";
+  removeLink(realRoot);
+  return `Unlinked from project ${current.project_id}. Local data stays; the cloud project is unchanged.`;
+}
+
+/** `sieve logout`: revokes the account key and every stored project key (best effort), then forgets them. */
 export async function logout(): Promise<string> {
   const creds = readCredentials();
   if (!creds) return "Not logged in.";
-  let note = "";
-  try {
-    const r = await call(creds.cloud_url, "/v1/key", { method: "DELETE", token: creds.api_key });
-    if (r.status !== 200 && r.status !== 401) note = ` The server did not revoke the key (${message(r)}); revoke it in the console under Settings.`;
-  } catch {
-    note = ` The server could not be reached, so the key is still active; revoke it in the console under Settings.`;
-  }
+  const results = await Promise.allSettled([
+    call(creds.cloud_url, "/v1/account/key", { method: "DELETE", token: creds.account_key }),
+    ...Object.values(creds.projects).map((p) => call(creds.cloud_url, "/v1/key", { method: "DELETE", token: p.api_key })),
+  ]);
+  const failed = results.filter((r) => r.status === "rejected" || (r.value.status !== 200 && r.value.status !== 401)).length;
   removeCredentials();
-  return `Logged out of ${new URL(creds.cloud_url).host} (project ${creds.project_id}).${note}`;
+  const note = failed ? ` ${failed} key(s) could not be revoked on the server; revoke them in the console (Profile and Settings).` : "";
+  return `Logged out of ${new URL(creds.cloud_url).host}.${note}`;
 }

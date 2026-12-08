@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { openDb } from "./db/client";
 import { clearIdentityCache, type IdentityKind, legacyDbPath, projectDataDir, projectDbPath, projectIdentity, sieveHome } from "./paths";
 import type { SessionEnv } from "./sandbox/runner";
+import { cloudAuth } from "./auth/credentials";
 import { createCloudAdapter } from "./sync/adapter";
 import { createSyncWorker, type SyncWorker } from "./sync/worker";
 
@@ -149,10 +150,11 @@ export function openProject(root: string, env: SessionEnv): Project {
   }
   // shortcut: two sessions on one index with different cloud settings get two workers draining one outbox; split outboxes per target if that ever matters.
   const sessions = env.SIEVE_CLOUD_SESSIONS !== "off";
-  const syncKey = [path, env.SIEVE_CLOUD_URL, env.SIEVE_API_KEY, env.SIEVE_PROJECT_ID, sessions].join("\0");
+  const cloud = cloudAuth(env, real);
+  const syncKey = [path, cloud.url, cloud.key, cloud.projectId, sessions].join("\0");
   let sync = syncs.get(syncKey);
   if (!sync) {
-    sync = createSyncWorker(db, createCloudAdapter(env), { sessions });
+    sync = createSyncWorker(db, createCloudAdapter(env, real), { sessions });
     sync.start();
     syncs.set(syncKey, sync);
   }
