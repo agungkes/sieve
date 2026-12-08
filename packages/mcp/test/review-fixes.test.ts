@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discover } from "../src/registry/capabilities";
-import { forwardedEnv, runCode } from "../src/sandbox/runner";
+import { forwardedEnv, pythonCommand, runCode } from "../src/sandbox/runner";
 import { isSecretFile } from "../src/sdk/workspace";
 import { executionLabel, toQueries } from "../src/server";
 
@@ -98,3 +98,41 @@ describe("tools end to end", () => {
     }
   }, 30_000);
 });
+
+describe("python in sieve_execute", () => {
+  const hasPython = pythonCommand() !== null;
+
+  test.skipIf(!hasPython)("runs the user's python3 isolated, in the project root, with the sanitized env", async () => {
+    const root = tempDir();
+    process.env.SIEVE_TEST_SECRET = "leak";
+    const code = [
+      "# sum and environment check",
+      "import json, os, sys",
+      "print(json.dumps({'sum': sum(range(10)), 'cwd': os.getcwd(), 'secret': os.environ.get('SIEVE_TEST_SECRET'), 'isolated': sys.flags.isolated, 'utf8': 'ü'}))",
+    ].join("\n");
+    const r = await runCode("python", code, { root, env: forwardedEnv() });
+    expect(r.exitCode).toBe(0);
+    const out = JSON.parse(r.stdout);
+    expect(out).toMatchObject({ sum: 45, secret: null, isolated: 1, utf8: "ü" });
+    expect(realpathSync(out.cwd)).toBe(root);
+  });
+
+  test.skipIf(!hasPython)("timeouts and errors behave like the other languages", async () => {
+    const root = tempDir();
+    const started = performance.now();
+    const slow = await runCode("python", "import time\ntime.sleep(20)", { root, env: forwardedEnv(), timeoutMs: 500 });
+    expect(slow.timedOut).toBe(true);
+    expect(performance.now() - started).toBeLessThan(10_000);
+    const broken = await runCode("python", "raise SystemExit('boom')", { root, env: forwardedEnv() });
+    expect(broken.exitCode).toBe(1);
+    expect(broken.stderr).toContain("boom");
+  }, 20_000);
+
+  test("a missing interpreter is a clear error, and the label uses the python comment", async () => {
+    await expect(runCode("python", "print(1)", { root: tempDir(), env: { PATH: "" } })).rejects.toThrow(/No Python 3 found/);
+    expect(pythonCommand({ PATH: "" })).toBeNull();
+    expect(executionLabel("python", "import json\nfrom pathlib import Path\nrows = load()")).toBe("python (3 lines): rows = load()");
+    expect(executionLabel("python", "#!/usr/bin/env python3\n# parse the access log\nprint(1)")).toBe("python: parse the access log");
+  });
+});
+

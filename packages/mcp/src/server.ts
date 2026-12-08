@@ -25,7 +25,7 @@ export function executionLabel(language: string, code: string, intent?: string):
   const comment = lines.find((l) => /^(\/\/|#(?!!))/.test(l));
   if (comment) return `${language}: ${comment.replace(/^(\/\/+|#+)\s*/, "").slice(0, 80)}`;
   if (language === "shell") return `$ ${(lines[0] ?? "").slice(0, 80)}`;
-  const first = lines.find((l) => !/^(import\b|export \{)/.test(l)) ?? lines[0] ?? "";
+  const first = lines.find((l) => !/^(import\b|from\s+\S+\s+import\b|export \{)/.test(l)) ?? lines[0] ?? "";
   return `${language} (${lines.length} lines): ${first.slice(0, 60)}`;
 }
 
@@ -110,16 +110,17 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_execute",
     {
       description:
-        "Run a TypeScript/JavaScript script (with `sdk` pre-imported) or a shell command in a subprocess with a sanitized env, cwd = project root. " +
+        "Run a TypeScript/JavaScript script (with `sdk` pre-imported), a Python script (the user's python3, standard library only, no `sdk`) or a shell command in a subprocess with a sanitized env, cwd = project root. " +
+        "Use typescript when you need sdk.* (http, REST clients, GitHub, fs, git); python is fine for plain data processing. " +
         "Output over 4 KB is indexed into local FTS and summarized; pass `intent` to get the most relevant parts back.",
       inputSchema: z.object({
-        language: z.enum(["typescript", "javascript", "shell"]),
+        language: z.enum(["typescript", "javascript", "python", "shell"]),
         code: z.string().min(1),
         intent: z.string().optional().describe("What you are looking for in the output; picks the relevant chunks and labels the indexed output"),
         timeout_ms: z.number().int().positive().max(600_000).optional().describe(`Default ${DEFAULT_TIMEOUT_MS}`),
       }),
     },
-    tool(async (args: { language: "typescript" | "javascript" | "shell"; code: string; intent?: string; timeout_ms?: number }) => {
+    tool(async (args: { language: "typescript" | "javascript" | "python" | "shell"; code: string; intent?: string; timeout_ms?: number }) => {
       const timeout = args.timeout_ms ?? DEFAULT_TIMEOUT_MS;
       const result = await runCode(args.language, args.code, { root, env, timeoutMs: timeout });
       return sieve(formatRun(result, timeout), executionLabel(args.language, args.code, args.intent), args.intent);

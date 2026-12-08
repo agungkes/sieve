@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { legacyDbPath, projectDbPath, projectIdentity, sieveHome } from "../paths";
-import { shellCommand } from "../sandbox/runner";
+import { pythonCommand, shellCommand } from "../sandbox/runner";
 import { buildId, connectSocket, type DaemonReply, readFirstLine, socketPath, writeLine } from "../daemon/common";
 import { extractBlock, type Json, readJson } from "./files";
 import { probeLocal, probeRemote, probeSync } from "./probe";
@@ -73,6 +73,17 @@ function runtimeChecks(): Check[] {
       ? { section, status: "ok", title: `Bun ${Bun.version}`, detail: process.execPath }
       : { section, status: "fail", title: `Bun ${Bun.version} is too old`, fix: `bun upgrade (needs ${MIN_BUN.join(".")} or newer)` },
   );
+  const python = pythonCommand();
+  if (!python) {
+    checks.push({ section, status: "info", title: "Python not found", detail: 'sieve_execute language "python" is unavailable (optional; typescript and shell still work)' });
+  } else {
+    const version = Bun.spawnSync([...python, "-I", "-c", "import sys; print(sys.version.split()[0])"], { stdout: "pipe", stderr: "pipe", windowsHide: true });
+    checks.push(
+      version.exitCode === 0
+        ? { section, status: "ok", title: `Python ${version.stdout.toString().trim()} for sieve_execute`, detail: python.join(" ") }
+        : { section, status: "warn", title: "Python found but it does not run", detail: `${python.join(" ")}: ${version.stderr.toString().trim().slice(0, 200)}` },
+    );
+  }
   try {
     new Database(":memory:").exec("CREATE VIRTUAL TABLE t USING fts5(x, tokenize='trigram')");
     checks.push({ section, status: "ok", title: "SQLite FTS5 with trigram tokenizer" });

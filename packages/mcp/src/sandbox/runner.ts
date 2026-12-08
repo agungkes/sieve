@@ -32,7 +32,7 @@ function killTree(pid: number, fallback: () => void): void {
   }
 }
 
-export type Language = "typescript" | "javascript" | "shell";
+export type Language = "typescript" | "javascript" | "shell" | "python";
 
 export interface RunResult {
   stdout: string;
@@ -135,9 +135,38 @@ export async function run(cmd: string[], { root, env, timeoutMs = DEFAULT_TIMEOU
   }
 }
 
-/** Shell runs via `sh -c`; TS/JS is written to a temp file with `sdk` pre-imported and run with this Bun binary. */
+/**
+ * The user's Python 3: `python3`, then `python`, then the Windows `py -3` launcher. The Microsoft Store stub
+ * (`WindowsApps\\python.exe`) is skipped: it opens the Store instead of running anything.
+ */
+export function pythonCommand(env: Record<string, string | undefined> = process.env): string[] | null {
+  const PATH = env.PATH ?? env.Path ?? "";
+  for (const name of ["python3", "python"]) {
+    const found = Bun.which(name, { PATH });
+    if (found && !/[\\/]WindowsApps[\\/]/i.test(found)) return [found];
+  }
+  const launcher = isWindows ? Bun.which("py", { PATH }) : null;
+  return launcher ? [launcher, "-3"] : null;
+}
+
+/**
+ * Shell runs via `sh -c` (or cmd.exe); TS/JS is written to a temp file with `sdk` pre-imported and run with this Bun
+ * binary; Python runs with the user's interpreter in isolated mode and has no `sdk`.
+ */
 export async function runCode(language: Language, code: string, opts: RunOptions): Promise<RunResult> {
   if (language === "shell") return run(shellCommand(code, opts.env), opts);
+  if (language === "python") {
+    const python = pythonCommand(opts.env);
+    if (!python) throw new Error("No Python 3 found on PATH (tried python3, python, py -3). Install Python or use language: \"typescript\".");
+    const file = join(tmpdir(), `sieve-exec-${crypto.randomUUID()}.py`);
+    await Bun.write(file, code.endsWith("\n") ? code : `${code}\n`);
+    try {
+      // -I: ignore PYTHON* env vars and user site-packages, and keep the temp dir off sys.path. -X utf8: UTF-8 stdout on Windows.
+      return await run([...python, "-I", "-X", "utf8", file], opts);
+    } finally {
+      await unlink(file).catch(() => {});
+    }
+  }
   const file = join(tmpdir(), `sieve-exec-${crypto.randomUUID()}.${language === "typescript" ? "ts" : "js"}`);
   await Bun.write(file, `import { sdk } from ${JSON.stringify(SDK_PATH)};\n${code}\n`);
   try {

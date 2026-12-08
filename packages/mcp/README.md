@@ -18,7 +18,7 @@ Two ways to connect:
 | Tool | Input | What it does |
 |---|---|---|
 | `sieve_discover` | `{ query }` | Signatures and examples for the `sdk.*` helpers matching a keyword. `"all"` returns only names with one-line descriptions. |
-| `sieve_execute` | `{ language, code, intent?, timeout_ms? }` | Runs TypeScript/JavaScript with `sdk` pre-imported, or a shell command. Default timeout 30 s. Output over 4 KB is indexed; `intent` picks the chunks to return, otherwise you get head, tail and error-like lines. |
+| `sieve_execute` | `{ language, code, intent?, timeout_ms? }` | Runs TypeScript/JavaScript with `sdk` pre-imported, Python (standard library only, no `sdk`), or a shell command. Default timeout 30 s. Output over 4 KB is indexed; `intent` picks the chunks to return, otherwise you get head, tail and error-like lines. |
 | `sieve_batch` | `{ commands, queries? }` | Runs shell commands in order, indexes each output, searches all of them with `queries`, and returns one status line per command plus the matching snippets. |
 | `sieve_index` | `{ url? \| path? \| text?, label?, share_to_cloud? }` | Indexes a URL, a project file or raw text. Returns `source_id`, chunk count and byte size only. `share_to_cloud` also queues the chunks for sync. |
 | `sieve_search` | `{ queries, source_id?, limit? }` | Dual FTS5 search with Reciprocal Rank Fusion. 5 hits per query by default, snippets capped at 800 bytes. |
@@ -220,6 +220,7 @@ Read this before pointing sieve at anything you care about.
 - `sdk.git.status()` returns `{ isRepo: false, branch: "", files: [] }` outside a git repo, and `sdk.git.log()` / `sdk.git.diff()` return `[]` / `""`, instead of throwing.
 - `sieve_index({ url })` refuses loopback, RFC 1918, link-local, CGNAT, multicast, `::1`, `fc00::/7`, `fe80::/10` and IPv4-mapped forms of those, on the first request and on every redirect (max 5). The check runs inside the socket's DNS lookup, so the address that was checked is the address the connection uses: a DNS-rebinding server cannot answer "public" to the check and "127.0.0.1" to the connection. Bodies are capped at 10 MB with a 15 s timeout.
 - `sdk.http.*` inside scripts is not SSRF-guarded on purpose, so scripts can reach local dev APIs.
+- `language: "python"` uses the first of `python3`, `python` or the Windows `py -3` launcher found on `PATH` (the Microsoft Store stub is skipped) and runs it with `-I -X utf8`: `PYTHON*` variables and user site-packages are ignored, the temp script's folder is not on `sys.path`, and output is UTF-8 on every OS. It gets the same env allowlist, cwd, timeout, output cap and indexing as the other languages, but no `sdk`; use TypeScript when a script needs the sdk. `doctor` shows which Python it found.
 - Cloud sync sends note text and shared chunks to `SIEVE_CLOUD_URL` and nothing else; exec output stays local unless you index it with `share_to_cloud`. Use an `https://` URL outside local development. `SIEVE_API_KEY` is not in the script env allowlist.
 
 ## Layout
