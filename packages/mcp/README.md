@@ -10,7 +10,7 @@ Everything runs locally and deterministically: chunking, HTML to Markdown, summa
 
 Two ways to connect:
 
-- **stdio (this package).** Each MCP client session starts `sieve-mcp`, which is a thin proxy to one shared daemon per machine. All nine tools, local files and shell.
+- **stdio (this package).** Each MCP client session starts `sieve-mcp`, which is a thin proxy to one shared daemon per machine. All ten tools, local files and shell.
 - **HTTP (remote).** Point the client at the `/mcp` endpoint of the deployed `apps/cloud` Worker. Memory, search and indexing straight from D1, nothing to install; no shell or file tools. See `apps/cloud/README.md`.
 
 ## Tools
@@ -26,6 +26,7 @@ Two ways to connect:
 In `sieve_search` and `sieve_batch`, `queries` takes a string or a list, and `query` is accepted as the same thing. Indexed `sieve_execute` output is labelled with its `intent`, else the script's first comment, else its first non-import line.
 | `sieve_stats` | `{}` | What sieve kept out of the context, in bytes and estimated tokens (bytes / 4): large tool output it indexed instead of returning (intercepted vs sent), and code mode (bytes `sieve_execute` scripts read through `sdk` vs bytes they printed). The total is measured against what would have reached the context without sieve. It cannot see data a script reads without the sdk (`Bun.file`, Python, shell), nor savings from the smaller tool list. Plus one cloud sync status line. |
 | `sieve_remember` | `{ key, content, tags?, scope? }` | Saves or replaces the note under `key`. `scope` is `"cloud"` by default when `SIEVE_CLOUD_URL` is set, otherwise `"local"`. Cloud notes go to the sync outbox. |
+| `sieve_upgrade` | `{ mode?, pull?, purge_data? }` | Brings every sieve integration on the machine up to date with the running version and reports whether a newer sieve is available; `mode: "uninstall"` removes them. See "Upgrade and uninstall" below. |
 | `sieve_resume` | `{ session?, seq? }` | Summary of a recorded session in this project (2 KB max): last request, open errors, changed files, decisions, memories, earlier requests, sieve calls. Defaults to the previous session; `seq` shows one event in full. See "Session journal" below. |
 | `sieve_recall` | `{ query?, limit? }` | Pulls cloud updates (waits at most 1 s), then returns FTS matches for `query`, or the newest notes when it is empty. 10 notes by default, output capped at 2 KB. |
 
@@ -68,7 +69,7 @@ bun run /ABS/PATH/sieve/packages/mcp/src/index.ts doctor    # verify
 |---|---|
 | Runtime | Bun version, SQLite FTS5 with the trigram tokenizer |
 | Daemon | running or startable, socket directory permissions, stale build |
-| Local session | starts a real session through the daemon, lists the 9 tools, calls `sieve_stats`, reports the cloud sync line |
+| Local session | starts a real session through the daemon, lists the 10 tools, calls `sieve_stats`, reports the cloud sync line |
 | Project | where the index lives and what is in it, old in-repo indexes waiting to move or left over, sync events rejected or waiting in the outbox |
 | Each agent, project and user scope | config parses, the Bun binary and sieve entry exist and belong to this checkout, referenced env vars are set, Cursor has `SIEVE_ROOT`, remote `/mcp` answers with your key, cloud sync accepts your key, rules are present and current |
 | Claude Code hook | runs the configured hook command on a large and a small file and checks it denies only the large one; warns if `SIEVE_HOOKS=off` or the hook exists without a sieve server |
@@ -168,6 +169,15 @@ The hook (`hooks/pre-tool-use.ts`, about 30 ms per call) denies, with a message 
 
 It fails open: bad input, any error, or `SIEVE_HOOKS=off` lets the call through. Install the hook only where the sieve MCP server is configured, otherwise the agent is pointed at tools it does not have.
 
+### Upgrade and uninstall
+
+`sieve_upgrade` (tool) and `sieve-mcp upgrade` (CLI) work like context-mode's `ctx_upgrade`: they do not download anything by themselves, they bring the integrations in line with the sieve that is running.
+
+- Finds every place sieve is configured (Claude Code, Cursor, Gemini CLI; project and user scope) and rewrites what is out of date: MCP entries pointing at an old checkout or Bun path, agent rules from an older template, Claude Code hooks pointing at another checkout or missing events. Components added in newer versions are installed too, for example the session journal for local Claude Code installs (skipped when `SIEVE_SESSION=off`). Other servers, hooks and file contents are left alone, and files keep a `.sieve.bak` copy.
+- Reports where sieve runs from. In a git checkout it fetches and says how many commits it is behind; `pull: true` / `--pull` fast-forwards a clean checkout and runs `bun install` (the daemon restarts itself on the next session because the code hash changes). Installed as a package, it points at `bun update -g sieve-mcp`.
+- `mode: "uninstall"` / `--uninstall` removes the MCP entries, the sieve rules block (or the Cursor rule file), and sieve's hooks from every settings file, and stops the daemon. `~/.sieve` (every project's index, memories and journal) is deleted only with `purge_data: true` / `--purge-data`.
+- Output is a before/after table. Restart the agents afterwards.
+
 ### Session journal
 
 sieve keeps a journal of each session in the project's index, so a new session (or the same session after Claude Code compacts its context) can pick up where the last one stopped. The design follows context-mode's, with a few deliberate differences.
@@ -246,7 +256,8 @@ src/
   setup/doctor.ts        integration checks with fixes, --json
   setup/targets.ts       per-agent config paths, entries and env-reference syntax
   setup/probe.ts         live checks: local session, remote /mcp, sync API key
-  setup/files.ts         JSON merge that refuses invalid files, marked-block upsert
+  setup/files.ts         JSON merge that refuses invalid files, marked-block upsert and removal
+  setup/upgrade.ts       sieve_upgrade / `upgrade`: refresh or uninstall integrations, code status and pull
   server.ts              createSieveServer(project): the nine tools, journaling of sieve's own calls
   session/events.ts      hook payload -> journal event, 4 KB bodies, pruning
   session/redact.ts      credential masking before anything is stored
@@ -273,6 +284,7 @@ templates/AGENT_RULES.md agent rules snippet for CLAUDE.md / AGENTS.md / GEMINI.
 test/sieve.test.ts       unit tests, in-process stdio test, shared-daemon test
 test/hooks.test.ts       hook decisions, hook process, installer merge
 test/setup.test.ts       setup plans per agent/scope/mode, idempotency, doctor pass/fail cases
+test/upgrade.test.ts     refresh of stale installs, uninstall, code status and fast-forward
 test/review-fixes.test.ts  non-git sdk behavior, .env exclusion, query aliases, labels, discover "all"
 ```
 

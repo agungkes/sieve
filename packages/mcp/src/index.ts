@@ -12,6 +12,8 @@ const USAGE = `usage:
   sieve-mcp                     stdio MCP server (through the shared daemon)
   sieve-mcp setup [flags]       connect Claude Code, Cursor and Gemini CLI to sieve (interactive)
   sieve-mcp doctor [flags]      check that everything is wired up correctly
+  sieve-mcp upgrade [--pull]    refresh every integration to this version; --pull also updates the checkout
+  sieve-mcp upgrade --uninstall [--purge-data]   remove sieve from every agent (and delete ~/.sieve)
   sieve-mcp daemon              run the daemon in the foreground
   sieve-mcp daemon status|stop
   sieve-mcp setup-hooks [dir]   only the Claude Code hook and CLAUDE.md rules, no prompts`;
@@ -21,6 +23,12 @@ const [command, ...rest] = Bun.argv.slice(2);
 try {
   if (command === "setup") {
     await (await import("./setup/setup")).runSetup(rest);
+  } else if (command === "upgrade") {
+    const { runUpgrade } = await import("./setup/upgrade");
+    const flags = new Set(rest);
+    const dirIndex = rest.indexOf("--dir");
+    const project = resolve(dirIndex >= 0 && rest[dirIndex + 1] ? rest[dirIndex + 1]! : process.cwd());
+    console.log(await runUpgrade({ project, mode: flags.has("--uninstall") ? "uninstall" : "upgrade", pull: flags.has("--pull"), purgeData: flags.has("--purge-data") }));
   } else if (command === "doctor") {
     await (await import("./setup/doctor")).runDoctor(rest);
   } else if (command === "daemon" && !rest[0]) {

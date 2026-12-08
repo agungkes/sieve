@@ -44,3 +44,14 @@ export async function writeText(path: string, text: string): Promise<void> {
   mkdirSync(dirname(path), { recursive: true });
   await Bun.write(path, text);
 }
+
+/** Removes the marked sieve block (and the blank line before it); returns the text unchanged when there is none. */
+export function removeBlock(current: string): string {
+  const start = current.indexOf(BLOCK_START);
+  const end = current.indexOf(BLOCK_END);
+  if (start < 0 || end < start) return current;
+  const before = current.slice(0, start).replace(/\n+$/, "");
+  const after = current.slice(end + BLOCK_END.length).replace(/^\n+/, "");
+  return [before, after].filter(Boolean).join("\n\n") + (before || after ? "\n" : "");
+}
+

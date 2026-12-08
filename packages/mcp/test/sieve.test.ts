@@ -289,7 +289,7 @@ describe("cloud sync", () => {
   });
 });
 
-const TOOLS = ["sieve_batch", "sieve_discover", "sieve_execute", "sieve_index", "sieve_recall", "sieve_remember", "sieve_resume", "sieve_search", "sieve_stats"];
+const TOOLS = ["sieve_batch", "sieve_discover", "sieve_execute", "sieve_index", "sieve_recall", "sieve_remember", "sieve_resume", "sieve_search", "sieve_stats", "sieve_upgrade"];
 const ENTRY = join(import.meta.dir, "../src/index.ts");
 
 async function mcpClient(env: Record<string, string>) {

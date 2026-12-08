@@ -5,6 +5,7 @@ import { byteLen, formatMemories, htmlToMarkdown, truncateBytes } from "@sieve/c
 import { EVENT_BODY_BYTES, recordEvent } from "./session/events";
 import { redact } from "./session/redact";
 import { describeEvent, latestSession, summarizeSession } from "./session/summary";
+import { runUpgrade } from "./setup/upgrade";
 import { getStats, recordSandbox, recordSavings } from "./db/client";
 import { formatHits, indexContent, readSource, search } from "./db/fts";
 import { recallMemories, upsertMemory } from "./db/memory";
@@ -326,6 +327,23 @@ export function createSieveServer(project: Project): McpServer {
         formatSyncStatus(sync.status()),
       ].join("\n");
     }),
+  );
+
+  server.registerTool(
+    "sieve_upgrade",
+    {
+      description:
+        "Bring every sieve integration on this machine up to date with the running version (MCP configs, agent rules, Claude Code hooks, new components such as the session journal) and report whether a newer sieve is available. " +
+        'mode "uninstall" removes them instead. Returns a before/after table.',
+      inputSchema: z.object({
+        mode: z.enum(["upgrade", "uninstall"]).default("upgrade"),
+        pull: z.boolean().optional().describe("Also fast-forward the sieve checkout and reinstall dependencies when it is behind (clean checkouts only)"),
+        purge_data: z.boolean().optional().describe("Uninstall only: also delete ~/.sieve, i.e. every project's index, memories and journal"),
+      }),
+    },
+    tool((args: { mode: "upgrade" | "uninstall"; pull?: boolean; purge_data?: boolean }) =>
+      runUpgrade({ project: root, mode: args.mode, pull: args.pull, purgeData: args.purge_data }),
+    ),
   );
 
   server.registerTool(

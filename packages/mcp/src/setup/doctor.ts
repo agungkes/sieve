@@ -38,7 +38,7 @@ export interface Check {
 }
 
 const MIN_BUN = [1, 2, 0];
-const LOCAL_TOOLS = 9;
+const LOCAL_TOOLS = 10;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 let projectRoot = "";
 /** Project-relative when inside the project, ~-relative under home, absolute otherwise. */
@@ -158,7 +158,7 @@ async function projectChecks(project: string): Promise<Check[]> {
   return checks;
 }
 
-function sieveEntry(config: Json, agent: Agent, scope: Scope, project: string): Json | undefined {
+export function sieveEntry(config: Json, agent: Agent, scope: Scope, project: string): Json | undefined {
   const top = (config.mcpServers as Json | undefined)?.[SERVER_NAME] as Json | undefined;
   if (top || agent !== "claude" || scope !== "user") return top;
   // Claude Code also keeps per-project ("local" scope) servers inside ~/.claude.json.

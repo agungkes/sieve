@@ -31,7 +31,7 @@ export function spawnDaemon(): void {
   const log = openSync(logPath(), "a", 0o600);
   const env: Record<string, string> = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" };
   for (const key of WINDOWS_BASE_ENV) if (process.env[key]) env[key] = process.env[key]!;
-  for (const key of ["SIEVE_HOME", "SIEVE_DAEMON_SOCKET", "SIEVE_DAEMON_IDLE_MS"]) {
+  for (const key of ["SIEVE_HOME", "SIEVE_DAEMON_SOCKET", "SIEVE_DAEMON_IDLE_MS", "CLAUDE_CONFIG_DIR"]) {
     if (process.env[key]) env[key] = process.env[key]!;
   }
   // cwd outside any project so Bun does not auto-load a project's .env into the shared daemon.
