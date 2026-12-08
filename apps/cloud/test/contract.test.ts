@@ -109,7 +109,9 @@ test("sieve login, whoami and link: a repo gets its own cloud project, created o
 
     const first = await link(repo);
     expect(first.created).toBe(true);
-    expect(first.project.slug).toMatch(/^my-repo-[\w]+-[0-9a-f]{8}$/);
+    // Named after the repo; the slug gets a random suffix because slugs are global and repos are per user.
+    expect(first.project.name).toMatch(/^my-repo-[\w-]+$/);
+    expect(first.project.slug).toMatch(/^my-repo-[\w-]+-[a-z0-9]{6}$/);
     expect((await link(repo)).created).toBe(false);
     expect(Object.keys(readCredentials()!.projects)).toEqual([first.project.slug]);
     expect(await whoami(repo)).toContain(`This folder syncs with project ${first.project.slug}`);

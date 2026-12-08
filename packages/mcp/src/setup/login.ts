@@ -136,23 +136,23 @@ export async function whoami(realRoot: string): Promise<string> {
   ].join("\n");
 }
 
-/** Default cloud project for a folder: its index id, so worktrees and clones of one repo pick the same project. */
-export function defaultSlug(realRoot: string): { slug: string; name: string } {
+/** The repo a folder belongs to: its index id, the same for every worktree and clone of one repo. */
+export function repoOf(realRoot: string): { repo_id: string; name: string } {
   const identity = projectIdentity(realRoot);
   if (identity.kind !== "commit") {
-    throw new Error("this folder has no git commit yet, so it has no stable project id; commit once, or pass --project <slug>");
+    throw new Error("this folder has no git commit yet, so it has no stable repo id; commit once, or pass --project <slug>");
   }
-  return { slug: identity.id, name: identity.id.replace(/-[0-9a-f]{8}$/, "") };
+  return { repo_id: identity.id, name: identity.id.replace(/-[0-9a-f]{8}$/, "") };
 }
 
-/** `sieve link`: joins or creates the cloud project and stores a project key for this machine. */
+/**
+ * `sieve link`: by default finds the user's project for this repo (an invited teammate gets the shared one) or
+ * creates one they own; `project` picks a project by slug instead. Stores a project key for this machine.
+ */
 export async function link(realRoot: string, opts: { project?: string; name?: string } = {}): Promise<{ created: boolean; project: CloudProject }> {
   const creds = requireLogin();
-  const target = opts.project ? { slug: opts.project, name: opts.name ?? opts.project } : defaultSlug(realRoot);
-  const r = await call(creds.cloud_url, "/v1/account/projects", {
-    body: { slug: target.slug, name: opts.name ?? target.name, label: machineLabel() },
-    token: creds.account_key,
-  });
+  const target = opts.project ? { slug: opts.project, name: opts.name } : { ...repoOf(realRoot), ...(opts.name ? { name: opts.name } : {}) };
+  const r = await call(creds.cloud_url, "/v1/account/projects", { body: { ...target, label: machineLabel() }, token: creds.account_key });
   if (r.status === 401) throw new Error("the stored login was revoked; run sieve login");
   if (r.status !== 200 && r.status !== 201) throw new Error(message(r));
   const project = r.body.project as CloudProject;

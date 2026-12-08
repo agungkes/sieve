@@ -64,22 +64,53 @@ accountRoutes.get("/v1/account", requireAccountKey, async (c) => {
   return c.json({ user, projects });
 });
 
+// Slugs are global in better-auth; a random suffix keeps one person's "api" from blocking another's.
+const slugFor = (name: string) => {
+  const base = name.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "project";
+  const suffix = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
+  return `${base}-${suffix}`;
+};
+
+const linkSchema = z.object({
+  repo_id: z.optional(projectIdSchema),
+  slug: z.optional(projectIdSchema),
+  name: z.optional(labelSchema),
+  label: labelSchema,
+});
+
 /**
- * `sieve link`: joins the project with this slug if the user is a member, creates it (user as owner) if nobody has
- * it yet, and refuses if it belongs to others. Either way it returns a new project key for this machine.
+ * `sieve link`, scoped to the user: with `repo_id`, joins a project of theirs linked from that repo (their own
+ * first) or creates a new one they own, so teammates who were invited share it and everyone else gets their own.
+ * With `slug`, joins that project if they are a member, or creates it if the slug is free. Returns a new project key.
  */
 accountRoutes.post("/v1/account/projects", requireAccountKey, async (c) => {
-  const body = parse(z.object({ slug: projectIdSchema, name: z.optional(labelSchema), label: labelSchema }), await readJson(c));
+  const body = parse(linkSchema, await readJson(c));
+  if (!body.repo_id === !body.slug) throw fail(400, "send exactly one of repo_id or slug");
   const { userId } = c.get("account");
-  let project = (await projectsOf(c.env.DB, userId)).find((p) => p.slug === body.slug);
+  const mine = await projectsOf(c.env.DB, userId);
+  let project: Project | undefined;
+  if (body.repo_id) {
+    const { results } = await c.env.DB.prepare("SELECT project_id FROM project_repos WHERE repo_id = ?").bind(body.repo_id).all<{ project_id: string }>();
+    const linked = mine.filter((p) => results.some((r) => r.project_id === p.id));
+    project = linked.find((p) => p.role.split(",").includes("owner")) ?? linked[0];
+  } else {
+    project = mine.find((p) => p.slug === body.slug);
+    if (!project && (await c.env.DB.prepare("SELECT 1 FROM organization WHERE slug = ?").bind(body.slug).first())) {
+      throw fail(403, `project "${body.slug}" belongs to someone else; ask one of its owners for an invite link`);
+    }
+  }
   let created = false;
   if (!project) {
-    const taken = await c.env.DB.prepare("SELECT 1 FROM organization WHERE slug = ?").bind(body.slug).first();
-    if (taken) throw fail(403, `project "${body.slug}" already exists and you are not a member; ask one of its owners for an invite link`);
-    const org = await createAuth(c.env).api.createOrganization({ body: { name: body.name ?? body.slug, slug: body.slug, userId } });
+    const name = body.name ?? body.slug ?? body.repo_id!;
+    const org = await createAuth(c.env).api.createOrganization({ body: { name, slug: body.slug ?? slugFor(name), userId } });
     if (!org) throw fail(409, "the project could not be created");
     project = { id: org.id, slug: org.slug, name: org.name, role: "owner" };
     created = true;
+  }
+  if (body.repo_id) {
+    await c.env.DB.prepare("INSERT INTO project_repos (project_id, repo_id) VALUES (?, ?) ON CONFLICT (project_id) DO NOTHING")
+      .bind(project.id, body.repo_id)
+      .run();
   }
   const { id, key } = await mintProjectKey(c.env.DB, project.id, userId, body.label.trim());
   return c.json({ created, project: { slug: project.slug, name: project.name, role: project.role }, key_id: id, key }, created ? 201 : 200);

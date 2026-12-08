@@ -89,3 +89,31 @@ test("a cookie request with a bearer header but no trusted Origin mints nothing"
   expect([401, 403]).toContain(res.status);
   expect(env.sqlite.query("SELECT count(*) AS n FROM api_keys").get()).toEqual({ n: 0 });
 });
+
+test("link by repo is scoped to the user: invited teammates join the owner's project, others get their own", async () => {
+  const env = createTestEnv();
+  const accountKey = async (cookie: string) => (await call(env, cookie, "POST", "/api/account-keys", { label: "laptop" })).body.key as string;
+  const linkRepo = (key: string) => cli(env, "POST", "/v1/account/projects", { repo_id: "api-1a2b3c4d", name: "api", label: "laptop" }, key);
+
+  const owner = await user(env, "owner3@cli.dev");
+  const ownerKey = await accountKey(owner);
+  const first = await linkRepo(ownerKey);
+  expect(first.status).toBe(201);
+  expect(first.body.project).toMatchObject({ name: "api", role: "owner" });
+  expect(first.body.project.slug).toMatch(/^api-[a-z0-9]{6}$/);
+  expect((await linkRepo(ownerKey)).body).toMatchObject({ created: false, project: { slug: first.body.project.slug } });
+
+  const stranger = await user(env, "stranger3@cli.dev");
+  const theirs = await linkRepo(await accountKey(stranger));
+  expect(theirs.status).toBe(201);
+  expect(theirs.body.project.slug).not.toBe(first.body.project.slug);
+
+  const teammate = await user(env, "mate3@cli.dev");
+  const org = env.sqlite.query("SELECT id FROM organization WHERE slug = ?").get(first.body.project.slug) as { id: string };
+  const inv = await call(env, owner, "POST", "/api/auth/organization/invite-member", { email: "mate3@cli.dev", role: "member", organizationId: org.id });
+  expect((await call(env, teammate, "POST", `/api/invitations/${inv.body.id}/accept`)).status).toBe(200);
+  const shared = await linkRepo(await accountKey(teammate));
+  expect(shared.body).toMatchObject({ created: false, project: { slug: first.body.project.slug, role: "member" } });
+
+  expect((await cli(env, "POST", "/v1/account/projects", { label: "x" }, ownerKey)).status).toBe(400);
+});

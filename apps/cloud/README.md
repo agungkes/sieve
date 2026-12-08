@@ -208,7 +208,7 @@ Account keys (`sk_sieve_acct_...`, table `account_keys`, migration `0009`) are p
 | Route | What it does |
 |---|---|
 | `GET /v1/account` | `sieve whoami`: the user and their projects. |
-| `POST /v1/account/projects` | `sieve link`: `{ slug, name?, label }`. Joins the project if the user is a member, creates it with the user as owner if the slug is free, refuses (403) if it belongs to others. Returns a new project key. |
+| `POST /v1/account/projects` | `sieve link`: `{ repo_id \| slug, name?, label }`. With `repo_id` (the local index id, kept in `project_repos`, migration `0010`): joins one of the user's projects linked from that repo, owned ones first, or creates a project they own with slug `<name>-<6 random chars>` (slugs are global in better-auth, repos are per user). With `slug`: joins it if the user is a member, creates it if free, 403 if it belongs to others. Returns a new project key. |
 | `DELETE /v1/account/key` | The account key revokes itself (`sieve logout`). |
 
 The console's Profile page lists them as signed-in machines and can revoke them (`GET`/`DELETE /api/account-keys`). `DELETE /v1/key` lets a project key revoke itself. The trade-off of the bearer plugin: while the CLI holds the session token (seconds), that token can call any better-auth endpoint for the account.
