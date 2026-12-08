@@ -92,23 +92,47 @@ Locally, copy `.dev.vars.example` to `.dev.vars` (it is gitignored) and fill in 
 
 ## Deploy
 
+The repo deploys to `https://sieve.kaha.my.id`. For another deployment, change the three values marked below in `wrangler.jsonc`.
+
+One-time setup, from `apps/cloud`:
+
 ```sh
-cd apps/cloud
 bunx wrangler login
-bunx wrangler d1 create sieve                 # copy the printed database_id into wrangler.jsonc
-# set BETTER_AUTH_URL in wrangler.jsonc to https://sieve-cloud.<account>.workers.dev
+bunx wrangler d1 create sieve                  # put the printed id in d1_databases[0].database_id
 bunx wrangler secret put BETTER_AUTH_SECRET    # paste the output of: openssl rand -base64 32
-bun run db:migrate
-bun run deploy
 ```
 
-Then open the Worker URL, sign up and create a project. To give yourself the platform admin page, sign up first, then run `bun run keys superadmin grant <your email>` (see "Platform super admin"). On each machine running a local `sieve-mcp`, with a key from the console:
+In `wrangler.jsonc`:
+
+- `database_id`: the id from `d1 create`.
+- `vars.BETTER_AUTH_URL`: the public URL, for example `https://sieve.kaha.my.id`. Cookies, the origin check, the `/mcp` Host guard and the OAuth `resource` all depend on it.
+- `routes`: the same hostname as a custom domain, `[{ "pattern": "sieve.kaha.my.id", "custom_domain": true }]`. The zone must be in the same Cloudflare account. `workers_dev` is `false` because sign-in and `/mcp` refuse the `*.workers.dev` host anyway.
+
+`BETTER_AUTH_SECRET` is the only secret. It signs session cookies and encrypts the OAuth signing key in the `jwks` table, so rotating it signs everyone out and invalidates live OAuth tokens; project and account keys are SHA-256 hashes and keep working.
+
+Every deploy:
 
 ```sh
-SIEVE_CLOUD_URL=https://sieve-cloud.<account>.workers.dev
-SIEVE_PROJECT_ID=<project id>
-SIEVE_API_KEY=sk_sieve_...
+bun run db:migrate    # applies new files in migrations/ to the remote D1; run it before deploy
+bun run deploy        # vite build (Worker and console minified, Worker source maps uploaded) + wrangler deploy
 ```
+
+Right after a first deploy the custom domain can answer 500 for a minute while its certificate is issued. Check with `curl https://sieve.kaha.my.id/health`.
+
+After the first deploy:
+
+1. Sign up at `/sign-up`.
+2. Make yourself super admin: `bun run keys superadmin grant <your email>` (without `--local` this writes to the remote D1; see "Platform super admin").
+3. Optional: set `vars.ALLOW_SIGNUP` to `"false"` and deploy again, so new accounts need an invite link.
+
+On each machine that runs a local sieve:
+
+```sh
+sieve login --cloud-url https://sieve.kaha.my.id   # approve in the browser
+sieve link                                          # in every repo that should sync
+```
+
+Env vars (`SIEVE_CLOUD_URL`, `SIEVE_API_KEY` with a key from the console's Settings) still work and take precedence over the login. MCP clients that support OAuth with Client ID Metadata Documents need only `https://sieve.kaha.my.id/mcp`; see "Remote MCP".
 
 ## Local development
 
@@ -118,7 +142,7 @@ bun run db:migrate:local
 bun run dev
 ```
 
-Point `SIEVE_CLOUD_URL` at the dev server URL to test with a real local `sieve`.
+To test with a real local `sieve`, run `sieve login --cloud-url http://localhost:5173` and `sieve link`, or point `SIEVE_CLOUD_URL` at the dev server URL.
 
 ## Accounts
 
@@ -340,7 +364,7 @@ A client that supports OAuth with Client ID Metadata Documents needs only the UR
 ```json
 {
   "mcpServers": {
-    "sieve": { "type": "http", "url": "https://sieve-cloud.<account>.workers.dev/mcp" }
+    "sieve": { "type": "http", "url": "https://sieve.kaha.my.id/mcp" }
   }
 }
 ```
@@ -354,7 +378,7 @@ Claude Code (`.mcp.json`):
   "mcpServers": {
     "sieve": {
       "type": "http",
-      "url": "https://sieve-cloud.<account>.workers.dev/mcp",
+      "url": "https://sieve.kaha.my.id/mcp",
       "headers": { "Authorization": "Bearer ${SIEVE_API_KEY}" }
     }
   }
@@ -367,7 +391,7 @@ Cursor (`.cursor/mcp.json`):
 {
   "mcpServers": {
     "sieve": {
-      "url": "https://sieve-cloud.<account>.workers.dev/mcp",
+      "url": "https://sieve.kaha.my.id/mcp",
       "headers": { "Authorization": "Bearer ${env:SIEVE_API_KEY}" }
     }
   }
@@ -380,7 +404,7 @@ Gemini CLI (`.gemini/settings.json`):
 {
   "mcpServers": {
     "sieve": {
-      "httpUrl": "https://sieve-cloud.<account>.workers.dev/mcp",
+      "httpUrl": "https://sieve.kaha.my.id/mcp",
       "headers": { "Authorization": "Bearer $SIEVE_API_KEY" }
     }
   }
