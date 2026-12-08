@@ -356,12 +356,31 @@ describe("mcp server", () => {
   }, 30_000);
 });
 
+/**
+ * Runs `body` in a fresh Bun process, the way a daemon start would. Windows cannot delete or rename a SQLite file
+ * that this test process still has open, so setup that writes and closes a database happens out of process.
+ */
+function inFreshProcess(body: string): string {
+  const src = (f: string) => JSON.stringify(join(import.meta.dir, "../src", f));
+  const script = `
+    const { openDb } = await import(${src("db/client.ts")});
+    const { upsertMemory, recallMemories } = await import(${src("db/memory.ts")});
+    const { openProject, closeAllProjects } = await import(${src("project.ts")});
+    const { projectIdentity, projectDataDir } = await import(${src("paths.ts")});
+    ${body}
+    process.exit(0);`;
+  const proc = Bun.spawnSync([process.execPath, "-e", script], { env: { ...process.env }, stdout: "pipe", stderr: "pipe" });
+  if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
+  return proc.stdout.toString().trim();
+}
+
 describe("index location", () => {
   test("indexes live under SIEVE_HOME, and an old in-repo index is moved there once", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "sieve-legacy-")));
-    const legacy = openDb(legacyDbPath(root));
-    upsertMemory(legacy, { key: "old/note", content: "written before the move", tags: [], scope: "local" });
-    legacy.close();
+    inFreshProcess(`
+      const legacy = openDb(${JSON.stringify(legacyDbPath(root))});
+      upsertMemory(legacy, { key: "old/note", content: "written before the move", tags: [], scope: "local" });
+      legacy.close();`);
 
     const project = openProject(root, forwardedEnv());
     expect(recallMemories(project.db, "move", 5)[0]?.key).toBe("old/note");
@@ -440,18 +459,24 @@ describe("project identity", () => {
     const dir = join(realpathSync(mkdtempSync(join(tmpdir(), "sieve-green-"))), "greenfield");
     mkdirSync(dir);
     const env = forwardedEnv();
-    upsertMemory(openProject(dir, env).db, { key: "idea", content: "written before git existed", tags: [], scope: "local" });
-    const pathDir = projectDataDir(dir);
-    expect(projectIdentity(dir).kind).toBe("path");
+    // Each phase is a new process, like a daemon restart: an index is only renamed when nothing has it open.
+    const phase = (write: boolean) =>
+      JSON.parse(
+        inFreshProcess(`
+          const p = openProject(${JSON.stringify(dir)}, {});
+          ${write ? 'upsertMemory(p.db, { key: "idea", content: "written before git existed", tags: [], scope: "local" });' : ""}
+          console.log(JSON.stringify({ kind: projectIdentity(${JSON.stringify(dir)}).kind, dataDir: projectDataDir(${JSON.stringify(dir)}), keys: recallMemories(p.db, "git", 5).map((m) => m.key) }));
+          closeAllProjects();`),
+      ) as { kind: string; dataDir: string; keys: string[] };
 
-    closeAllProjects(); // what a daemon restart does
+    const greenfield = phase(true);
+    expect(greenfield.kind).toBe("path");
+
     sh(dir, "git", "init", "-q");
-    const afterInit = openProject(dir, env);
-    expect(projectIdentity(dir).kind).toBe("gitdir");
-    expect(recallMemories(afterInit.db, "git", 5)[0]?.key).toBe("idea");
-    expect(existsSync(pathDir)).toBe(false);
+    const afterInit = phase(false);
+    expect(afterInit).toMatchObject({ kind: "gitdir", keys: ["idea"] });
+    expect(existsSync(greenfield.dataDir)).toBe(false);
 
-    closeAllProjects();
     sh(dir, "git", "commit", "-q", "--allow-empty", "-m", "first");
     const afterCommit = openProject(dir, env);
     expect(projectIdentity(dir)).toMatchObject({ kind: "commit", id: expect.stringMatching(/^greenfield-[0-9a-f]{8}$/) });

@@ -7,7 +7,8 @@ const root = join(import.meta.dir, "..");
 const files = ["src", "test", "scripts"].flatMap((dir) =>
   readdirSync(join(root, dir), { recursive: true, encoding: "utf8" })
     .filter((f) => /\.(ts|tsx)$/.test(f))
-    .map((f) => join(dir, f)),
+    // Forward slashes everywhere: readdirSync returns backslash paths on Windows.
+    .map((f) => join(dir, f).replaceAll("\\", "/")),
 );
 const specifiers = (source: string) => [...source.matchAll(/(?:\bfrom|\bimport\s*\()\s*["']([^"']+)["']/g)].map((m) => m[1]!);
 

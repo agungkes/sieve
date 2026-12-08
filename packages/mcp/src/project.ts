@@ -49,14 +49,20 @@ export function migrateLegacyIndex(realRoot: string, target: string): "none" | "
     if (integrity !== "ok" || JSON.stringify(before) !== JSON.stringify(after)) {
       throw new Error(`copy did not verify (integrity ${integrity}, rows ${JSON.stringify(before)} vs ${JSON.stringify(after)})`);
     }
-    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${legacy}${suffix}`, { force: true });
-    const legacyDir = dirname(legacy);
-    if (existsSync(legacyDir) && readdirSync(legacyDir).length === 0) rmdirSync(legacyDir);
-    return "migrated";
   } catch (e) {
     rmSync(target, { force: true });
     return { error: e instanceof Error ? e.message : String(e) };
   }
+  // The verified copy is the index from here on. If the old file cannot be removed (Windows keeps open files locked),
+  // it stays behind as a stale duplicate that `doctor` points out.
+  try {
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${legacy}${suffix}`, { force: true });
+    const legacyDir = dirname(legacy);
+    if (existsSync(legacyDir) && readdirSync(legacyDir).length === 0) rmdirSync(legacyDir);
+  } catch (e) {
+    console.error(`sieve: moved the index, but could not delete ${legacy}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return "migrated";
 }
 
 const projectsDir = () => join(sieveHome(), "projects");

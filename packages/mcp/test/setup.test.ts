@@ -120,7 +120,7 @@ describe("setup", () => {
     });
     const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     expect(code).toBe(0);
-    expect(out).toContain("created .cursor/mcp.json");
+    expect(out).toMatch(/created \.cursor[\\/]mcp\.json/);
     expect(json(join(project, ".cursor", "mcp.json")).mcpServers.sieve.args).toEqual(["run", ENTRY]);
   });
 });

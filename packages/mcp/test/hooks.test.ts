@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decide, LARGE_READ_BYTES } from "../hooks/pre-tool-use";
 import { HOOK_PATH, installHooks } from "../scripts/install-hooks";
+import { hookCommand } from "../src/setup/targets";
 
 const dir = mkdtempSync(join(tmpdir(), "sieve-hook-"));
 const big = join(dir, "big.log");
@@ -98,7 +99,7 @@ describe("installHooks", () => {
     expect(settings.hooks.PreToolUse[0]).toEqual({ matcher: "Edit", hooks: [{ type: "command", command: "./lint.sh" }] });
     expect(settings.hooks.PreToolUse[1]).toEqual({
       matcher: "Read|WebFetch|Bash",
-      hooks: [{ type: "command", command: `bun run ${JSON.stringify(HOOK_PATH)}`, timeout: 10 }],
+      hooks: [{ type: "command", command: hookCommand(), timeout: 10 }],
     });
 
     const rules = await Bun.file(join(project, "CLAUDE.md")).text();

@@ -92,7 +92,12 @@ export async function run(cmd: string[], { root, env, timeoutMs = DEFAULT_TIMEOU
     detached: !isWindows,
     windowsHide: true,
   });
-  const killGroup = () => killTree(proc.pid, () => proc.kill("SIGKILL"));
+  const readers: Array<{ cancel(): Promise<void> }> = [];
+  // Stop waiting for EOF once we kill: a grandchild that escaped the kill (msys processes on Windows can) may hold the pipes open.
+  const killGroup = () => {
+    killTree(proc.pid, () => proc.kill("SIGKILL"));
+    for (const reader of readers) reader.cancel().catch(() => {});
+  };
   let timedOut = false;
   let truncated = false;
   const timer = setTimeout(() => {
@@ -103,7 +108,11 @@ export async function run(cmd: string[], { root, env, timeoutMs = DEFAULT_TIMEOU
   let budget = MAX_OUTPUT_BYTES;
   const read = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
     const parts: Uint8Array[] = [];
-    for await (const chunk of stream) {
+    const reader = stream.getReader();
+    readers.push(reader);
+    for (;;) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
       if (chunk.byteLength > budget) {
         parts.push(chunk.subarray(0, budget));
         budget = 0;
