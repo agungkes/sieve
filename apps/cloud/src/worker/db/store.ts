@@ -8,6 +8,7 @@ import {
   makeSnippet,
   type MemoryPayload,
   parsePayload,
+  type ReportData,
   snippetTerms,
   type SyncEvent,
   trigramQuery,
@@ -281,6 +282,41 @@ export async function getSource(db: Db, projectId: string, sourceId: string) {
 
 /** Deleting a project removes its data and keys too; the FTS triggers clean the shared-chunk indexes. */
 export async function deleteProjectData(db: Db, projectId: string): Promise<void> {
-  const tables = ["api_keys", "events", "memories", "shared_chunks", "shared_sources"];
+  const tables = ["api_keys", "events", "memories", "shared_chunks", "shared_sources", "usage_daily", "sessions"];
   await db.batch(tables.map((t) => db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(projectId)));
+}
+
+const SESSION_RETENTION_MS = 365 * 86_400_000;
+
+/**
+ * Stores one usage/session report in one batch (3 statements): rows arrive as one JSON parameter each, which keeps
+ * a full report under D1's 100-parameter limit. Re-sent days and sessions replace the stored ones.
+ */
+export async function writeReport(db: Db, projectId: string, userId: string, report: ReportData): Promise<void> {
+  const now = Date.now();
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO usage_daily (project_id, user_id, machine_id, day, output_raw, output_sent, sdk_read, sdk_printed, calls, updated_at)
+         SELECT ?1, ?2, ?3, j.value->>'day', j.value->>'output_raw', j.value->>'output_sent', j.value->>'sdk_read',
+                j.value->>'sdk_printed', j.value->>'calls', ?4
+         FROM json_each(?5) j WHERE true
+         ON CONFLICT (project_id, user_id, machine_id, day) DO UPDATE SET
+           output_raw = excluded.output_raw, output_sent = excluded.output_sent, sdk_read = excluded.sdk_read,
+           sdk_printed = excluded.sdk_printed, calls = excluded.calls, updated_at = excluded.updated_at`,
+      )
+      .bind(projectId, userId, report.machine_id, now, JSON.stringify(report.usage)),
+    db
+      .prepare(
+        `INSERT INTO sessions (project_id, user_id, id, machine_id, agent, started_at, ended_at, events, digest, received_at)
+         SELECT ?1, ?2, j.value->>'id', ?3, j.value->>'agent', j.value->>'started_at', j.value->>'ended_at',
+                j.value->>'events', j.value->>'digest', ?4
+         FROM json_each(?5) j WHERE true
+         ON CONFLICT (project_id, user_id, id) DO UPDATE SET
+           machine_id = excluded.machine_id, agent = excluded.agent, started_at = min(sessions.started_at, excluded.started_at),
+           ended_at = excluded.ended_at, events = excluded.events, digest = excluded.digest, received_at = excluded.received_at`,
+      )
+      .bind(projectId, userId, report.machine_id, now, JSON.stringify(report.sessions)),
+    db.prepare("DELETE FROM sessions WHERE project_id = ? AND user_id = ? AND ended_at < ?").bind(projectId, userId, now - SESSION_RETENTION_MS),
+  ]);
 }

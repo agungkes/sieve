@@ -37,6 +37,13 @@ CREATE TABLE IF NOT EXISTS metrics (
   key TEXT PRIMARY KEY,
   value INTEGER NOT NULL DEFAULT 0
 );
+-- The same counters per UTC day, for the cloud usage report.
+CREATE TABLE IF NOT EXISTS metrics_daily (
+  day TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, key)
+);
 -- A memory's id doubles as its sources.id, so its text lives in the same FTS tables as indexed output.
 CREATE TABLE IF NOT EXISTS memories (
   id TEXT PRIMARY KEY,
@@ -89,26 +96,32 @@ export function openDb(path: string): Database {
   return db;
 }
 
-/** `raw` is what a tool produced, `sent` is what actually went back to the model. */
-export function recordSavings(db: Database, raw: number, sent: number): void {
-  const up = db.prepare(
+export const utcDay = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10);
+
+function addMetrics(db: Database, values: Record<string, number>): void {
+  const total = db.prepare(
     "INSERT INTO metrics (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = value + excluded.value",
   );
+  const daily = db.prepare(
+    "INSERT INTO metrics_daily (day, key, value) VALUES (?, ?, ?) ON CONFLICT(day, key) DO UPDATE SET value = value + excluded.value",
+  );
+  const day = utcDay();
   db.transaction(() => {
-    up.run("raw_bytes_intercepted", raw);
-    up.run("bytes_sent_to_context", sent);
+    for (const [key, value] of Object.entries(values)) {
+      total.run(key, value);
+      daily.run(day, key, value);
+    }
   })();
+}
+
+/** `raw` is what a tool produced, `sent` is what actually went back to the model. Counts one tool call. */
+export function recordSavings(db: Database, raw: number, sent: number): void {
+  addMetrics(db, { raw_bytes_intercepted: raw, bytes_sent_to_context: sent, tool_calls: 1 });
 }
 
 /** Code mode: what sdk calls handed to a script versus what the script printed (only runs that used the sdk). */
 export function recordSandbox(db: Database, processed: number, printed: number): void {
-  const up = db.prepare(
-    "INSERT INTO metrics (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = value + excluded.value",
-  );
-  db.transaction(() => {
-    up.run("sandbox_bytes_processed", processed);
-    up.run("sandbox_bytes_printed", printed);
-  })();
+  addMetrics(db, { sandbox_bytes_processed: processed, sandbox_bytes_printed: printed });
 }
 
 export interface Stats {

@@ -4,6 +4,7 @@ export const PATHS = {
   push: "/v1/sync/push",
   pull: "/v1/sync/pull",
   search: "/v1/sync/search",
+  report: "/v1/sync/report",
 } as const;
 
 // D1 on the free plan allows 50 queries per request; a push costs 1 auth query + up to 2 writes per event.
@@ -78,3 +79,42 @@ export type PullResponse = z.infer<typeof pullResponseSchema>;
 export type SearchResult = z.infer<typeof searchResponseSchema>["results"][number];
 
 export const errorResponseSchema = z.object({ error: z.string() });
+
+// Usage and session reports are kept apart from the event log: they are per user and never pulled by other machines.
+export const MAX_REPORT_DAYS = 31;
+export const MAX_REPORT_SESSIONS = 20;
+export const MAX_SESSION_DIGEST_BYTES = 4096;
+
+const count = z.int().check(z.nonnegative());
+
+/** One machine's totals for one UTC day; the server keeps the latest report per (user, machine, day). */
+export const usageDaySchema = z.object({
+  day: z.string().check(z.regex(/^\d{4}-\d{2}-\d{2}$/)),
+  output_raw: count,
+  output_sent: count,
+  sdk_read: count,
+  sdk_printed: count,
+  calls: count,
+});
+
+export const sessionReportSchema = z.object({
+  id: z.string().check(z.minLength(1), z.maxLength(200)),
+  agent: z.string().check(z.maxLength(50)),
+  started_at: count,
+  ended_at: count,
+  events: count,
+  digest: z.string().check(z.maxLength(MAX_SESSION_DIGEST_BYTES)),
+});
+
+export const reportRequestSchema = z.object({
+  project_id: z.optional(projectIdSchema),
+  machine_id: z.string().check(z.regex(/^[\w-]{1,100}$/)),
+  usage: z._default(z.array(usageDaySchema).check(z.maxLength(MAX_REPORT_DAYS)), []),
+  sessions: z._default(z.array(sessionReportSchema).check(z.maxLength(MAX_REPORT_SESSIONS)), []),
+});
+
+export type UsageDay = z.infer<typeof usageDaySchema>;
+export type SessionReport = z.infer<typeof sessionReportSchema>;
+/** What a client sends (defaults optional) and what the server sees after parsing. */
+export type ReportRequest = z.input<typeof reportRequestSchema>;
+export type ReportData = z.infer<typeof reportRequestSchema>;

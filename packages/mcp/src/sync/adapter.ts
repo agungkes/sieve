@@ -1,6 +1,7 @@
 import {
   PATHS,
   type PullResponse,
+  type ReportRequest,
   pullResponseSchema,
   type SearchResult,
   searchResponseSchema,
@@ -26,6 +27,7 @@ export interface CloudAdapter {
   push(events: SyncEvent[]): Promise<void>;
   pull(since?: string): Promise<PullResponse>;
   search(query: string, limit: number): Promise<SearchResult[]>;
+  report(body: ReportRequest): Promise<void>;
 }
 
 /** Returns null when SIEVE_CLOUD_URL is unset: the server then runs local-only. */
@@ -64,6 +66,9 @@ export function createCloudAdapter(env: NodeJS.ProcessEnv = process.env): CloudA
     async search(query, limit) {
       const body = JSON.stringify({ project_id: projectId, query, limit });
       return searchResponseSchema.parse(await request(PATHS.search, { method: "POST", body })).results;
+    },
+    async report(body) {
+      await request(PATHS.report, { method: "POST", body: JSON.stringify({ project_id: projectId, ...body }) });
     },
   };
 }

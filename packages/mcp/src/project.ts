@@ -148,10 +148,11 @@ export function openProject(root: string, env: SessionEnv): Project {
     if (path === projectDbPath(real)) registerRoot(real);
   }
   // shortcut: two sessions on one index with different cloud settings get two workers draining one outbox; split outboxes per target if that ever matters.
-  const syncKey = [path, env.SIEVE_CLOUD_URL, env.SIEVE_API_KEY, env.SIEVE_PROJECT_ID].join("\0");
+  const sessions = env.SIEVE_CLOUD_SESSIONS !== "off";
+  const syncKey = [path, env.SIEVE_CLOUD_URL, env.SIEVE_API_KEY, env.SIEVE_PROJECT_ID, sessions].join("\0");
   let sync = syncs.get(syncKey);
   if (!sync) {
-    sync = createSyncWorker(db, createCloudAdapter(env));
+    sync = createSyncWorker(db, createCloudAdapter(env), { sessions });
     sync.start();
     syncs.set(syncKey, sync);
   }

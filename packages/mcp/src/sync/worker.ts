@@ -13,6 +13,7 @@ import {
 import { importSource } from "../db/fts";
 import { type Memory, upsertMemory } from "../db/memory";
 import { type CloudAdapter, CloudError } from "./adapter";
+import { machineId, pendingReport } from "./report";
 
 const RETRY_INTERVAL_MS = 60_000;
 const MAX_PULL_PAGES = 10;
@@ -49,7 +50,7 @@ function applyEvent(db: Database, event: SyncEvent): boolean {
 const isPermanentRejection = (e: unknown) =>
   e instanceof CloudError && e.status >= 400 && e.status < 500 && ![401, 403, 408, 429].includes(e.status);
 
-export function createSyncWorker(db: Database, adapter: CloudAdapter | null) {
+export function createSyncWorker(db: Database, adapter: CloudAdapter | null, opts: { sessions?: boolean } = {}) {
   let connected = false;
   let lastError: string | undefined;
   let inFlight: Promise<void> | null = null;
@@ -154,11 +155,34 @@ export function createSyncWorker(db: Database, adapter: CloudAdapter | null) {
     return Promise.race([task, Bun.sleep(budgetMs).then(() => "pending" as const)]);
   }
 
-  /** Flushes once now, then retries every minute. The timer is unref'd so it never keeps the process alive. */
+  let reporting = false;
+  /** Sends usage totals and session digests that changed since the last accepted report. Never throws. */
+  async function report(): Promise<void> {
+    if (!adapter || reporting) return;
+    reporting = true;
+    try {
+      const pending = pendingReport(db, machineId(), { sessions: opts.sessions ?? true });
+      if (!pending) return;
+      await adapter.report(pending.body);
+      pending.commit();
+      markOk();
+    } catch (e) {
+      // An older Worker without the report endpoint answers 404; that must not mark the sync connection as down.
+      if (!(e instanceof CloudError && e.status === 404)) markFailed(e);
+    } finally {
+      reporting = false;
+    }
+  }
+
+  /** Flushes and reports once now, then every minute. The timer is unref'd so it never keeps the process alive. */
   function start(): void {
     if (!adapter) return;
     void flush();
-    setInterval(() => void flush(), RETRY_INTERVAL_MS).unref();
+    void report();
+    setInterval(() => {
+      void flush();
+      void report();
+    }, RETRY_INTERVAL_MS).unref();
   }
 
   function status(): SyncStatus {
@@ -175,7 +199,7 @@ export function createSyncWorker(db: Database, adapter: CloudAdapter | null) {
     };
   }
 
-  return { enqueue, flush, pull, start, status, isConfigured: adapter !== null };
+  return { enqueue, flush, pull, report, start, status, isConfigured: adapter !== null };
 }
 
 export type SyncWorker = ReturnType<typeof createSyncWorker>;

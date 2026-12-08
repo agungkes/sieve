@@ -257,13 +257,53 @@ describe("role matrix", () => {
     expect((await call(env, member, "GET", "/api/projects/team/stats")).status).toBe(404);
   });
 
+  test("usage is shared with the project, sessions only with the member who reported them", async () => {
+    const { env, owner, member, outsider } = await team();
+    const ownerKey = await mintKey(env, owner, "team");
+    const memberKey = await mintKey(env, member, "team");
+    const day = new Date().toISOString().slice(0, 10);
+    const usage = (raw: number) => [{ day, output_raw: raw, output_sent: 100, sdk_read: 5000, sdk_printed: 50, calls: 3 }];
+    const session = (id: string, now: string) => ({ id, agent: "claude-code", started_at: 1, ended_at: Date.now(), events: 4, digest: `session x\nnow: ${now}\n` });
+    const report = (key: string, body: unknown) => sync(env, key, "POST", "/v1/sync/report", body);
+
+    expect((await report(ownerKey, { machine_id: "laptop", usage: usage(10_000), sessions: [session("s-owner", "ship the release")] })).body).toEqual({ accepted: { usage: 1, sessions: 1 } });
+    await report(ownerKey, { machine_id: "desktop", usage: usage(2_000) });
+    await report(memberKey, { machine_id: "laptop", usage: usage(1_000), sessions: [session("s-member", "fix flaky test")] });
+    // A re-sent day replaces the stored totals instead of adding to them.
+    await report(memberKey, { machine_id: "laptop", usage: usage(1_500) });
+    expect((await report(memberKey, { machine_id: "bad id!", usage: [] })).status).toBe(400);
+
+    const stats = (await call(env, member, "GET", "/api/projects/team/usage?days=7")).body;
+    expect(stats.days).toEqual([{ day, output_raw: 13_500, output_sent: 300, sdk_read: 15_000, sdk_printed: 150, calls: 9 }]);
+    expect(stats.members.map((m: any) => [m.name, m.output_raw, m.machines])).toEqual([["owner", 12_000, 2], ["member", 1_500, 1]]);
+
+    const mine = (await call(env, member, "GET", "/api/projects/team/sessions")).body.sessions;
+    expect(mine.map((s: any) => [s.id, s.title])).toEqual([["s-member", "fix flaky test"]]);
+    expect((await call(env, owner, "GET", "/api/projects/team/sessions/s-member")).status).toBe(404);
+    expect((await call(env, member, "GET", "/api/projects/team/sessions/s-member")).body.digest).toContain("fix flaky test");
+    expect((await call(env, outsider, "GET", "/api/projects/team/usage")).status).toBe(404);
+  });
+
+  test("activity lists pushes without payloads, search covers memories and sources", async () => {
+    const { env, owner } = await team();
+    const key = await mintKey(env, owner, "team");
+    await sync(env, key, "POST", "/v1/sync/push", { events: [memoryEvent("deploy/rollback", "wrangler rollback to the previous version")] });
+    const activity = (await call(env, owner, "GET", "/api/projects/team/activity")).body.events;
+    expect(activity).toMatchObject([{ entity_type: "memory", label: "deploy/rollback", author: "owner" }]);
+    expect(JSON.stringify(activity)).not.toContain("previous version");
+    const found = (await call(env, owner, "GET", "/api/projects/team/search?q=rollback")).body;
+    expect(found.memories.map((m: any) => m.key)).toEqual(["deploy/rollback"]);
+    expect((await call(env, owner, "GET", "/api/projects/team/search")).status).toBe(400);
+  });
+
   test("deleting a project removes its data and keys", async () => {
     const { env, org, owner } = await team();
     const key = await mintKey(env, owner, "team");
     await sync(env, key, "POST", "/v1/sync/push", { events: [memoryEvent("k", "v")] });
     expect((await call(env, owner, "POST", "/api/auth/organization/delete", { organizationId: org.id })).status).toBe(200);
     expect((await pull(env, key)).status).toBe(401);
-    for (const table of ["api_keys", "events", "memories"]) {
+    await sync(env, key, "POST", "/v1/sync/report", { machine_id: "m", usage: [{ day: "2026-12-01", output_raw: 1, output_sent: 1, sdk_read: 0, sdk_printed: 0, calls: 1 }] });
+    for (const table of ["api_keys", "events", "memories", "usage_daily"]) {
       expect(env.sqlite.query(`SELECT count(*) AS n FROM ${table} WHERE project_id = ?`).get(org.id)).toEqual({ n: 0 });
     }
   });

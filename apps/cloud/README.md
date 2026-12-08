@@ -266,6 +266,7 @@ All `/v1/*` routes need `Authorization: Bearer sk_sieve_...`. Request and respon
 | `POST /v1/sync/push` | Up to 20 events per call. Validates every payload, stores events idempotently by `(project, event id)`, and updates the memory table only if the incoming `updated_at` is newer. A `chunks` event also lands in the shared chunk tables, once per `(project, source_id)`. Any invalid event rejects the whole batch (400); a payload over 1.5 MB gets 413. |
 | `GET /v1/sync/pull?since=<cursor>` | Up to 100 events (and at most about 8 MB) after the cursor, with `has_more` for paging. |
 | `POST /v1/sync/search` | FTS5 (Porter) search over the project's current memories, with a `LIKE` substring fallback. |
+| `POST /v1/sync/report` | Usage and sessions from a local server: up to 31 daily totals for one `machine_id` (a re-sent day replaces the stored one) and up to 20 session digests (4 KB each). Stored per user in `usage_daily` and `sessions` in one 3-statement batch; sessions older than a year are pruned. Keys without a user get 403. |
 
 The project always comes from the API key. A `project_id` in the request is optional and only checked: a mismatch returns 403, so one key can never read or write another project. Errors are always `{ "error": "..." }`.
 

@@ -45,7 +45,7 @@ export interface RunResult {
   sdkBytes?: number;
 }
 
-const SYNC_VARS = ["SIEVE_CLOUD_URL", "SIEVE_API_KEY", "SIEVE_PROJECT_ID", "SIEVE_ENV_ALLOW"];
+const SYNC_VARS = ["SIEVE_CLOUD_URL", "SIEVE_API_KEY", "SIEVE_PROJECT_ID", "SIEVE_CLOUD_SESSIONS", "SIEVE_ENV_ALLOW"];
 
 export type SessionEnv = Record<string, string>;
 

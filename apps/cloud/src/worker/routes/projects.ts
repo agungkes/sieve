@@ -3,7 +3,7 @@ import { createMiddleware } from "hono/factory";
 import * as z from "zod/mini";
 import { generateKey, sha256Hex } from "@worker/auth/api-key";
 import { isSuperadmin } from "@worker/auth/better-auth";
-import { findMemories, getSource, listSources, projectStats } from "@worker/db/store";
+import { findMemories, getSource, listSources, projectStats, searchShared } from "@worker/db/store";
 import { type AppEnv, fail, type Project, parse, readJson, sameOrigin, session } from "@worker/lib/http";
 
 // Console API: session cookie + project membership. :project is the organization slug.
@@ -46,6 +46,75 @@ projects.get("/memories", async (c) => {
   const memories = await findMemories(c.env.DB, c.get("project").id, c.req.query("q"), limit);
   return c.json({ memories: memories.map(({ rank: _, ...m }) => m) });
 });
+const clampInt = (raw: string | undefined, fallback: number, min: number, max: number) =>
+  Math.min(Math.max(Math.trunc(Number(raw)) || fallback, min), max);
+
+/** Usage reported by members' local servers: daily totals for the project, and per-member totals, over `days` days. */
+projects.get("/usage", async (c) => {
+  const p = c.get("project");
+  const days = clampInt(c.req.query("days"), 30, 1, 365);
+  const since = new Date(Date.now() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+  const totals = `sum(output_raw) AS output_raw, sum(output_sent) AS output_sent, sum(sdk_read) AS sdk_read,
+                  sum(sdk_printed) AS sdk_printed, sum(calls) AS calls`;
+  const [daily, members] = await Promise.all([
+    c.env.DB.prepare(`SELECT day, ${totals} FROM usage_daily WHERE project_id = ? AND day >= ? GROUP BY day ORDER BY day`).bind(p.id, since).all(),
+    c.env.DB.prepare(
+      `SELECT u.user_id, (SELECT name FROM "user" WHERE id = u.user_id) AS name, ${totals},
+              count(DISTINCT u.machine_id) AS machines, max(u.day) AS last_day
+       FROM usage_daily u WHERE u.project_id = ? AND u.day >= ? GROUP BY u.user_id ORDER BY sum(u.output_raw + u.sdk_read) DESC`,
+    ).bind(p.id, since).all(),
+  ]);
+  return c.json({ since, days: daily.results, members: members.results });
+});
+
+const sessionTitle = (digest: string) => /^now: (.*)$/m.exec(digest)?.[1] ?? "";
+
+/** Sessions are private: everyone, owners included, sees only the sessions their own keys reported. */
+projects.get("/sessions", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, agent, machine_id, started_at, ended_at, events, digest FROM sessions
+     WHERE project_id = ? AND user_id = ? ORDER BY ended_at DESC LIMIT ?`,
+  )
+    .bind(c.get("project").id, c.get("user").id, clampInt(c.req.query("limit"), 50, 1, 200))
+    .all<{ id: string; agent: string; machine_id: string; started_at: number; ended_at: number; events: number; digest: string }>();
+  return c.json({ sessions: results.map(({ digest, ...s }) => ({ ...s, title: sessionTitle(digest) })) });
+});
+projects.get("/sessions/:id", async (c) => {
+  const row = await c.env.DB.prepare(
+    "SELECT id, agent, machine_id, started_at, ended_at, events, digest FROM sessions WHERE project_id = ? AND user_id = ? AND id = ?",
+  )
+    .bind(c.get("project").id, c.get("user").id, c.req.param("id"))
+    .first();
+  if (!row) throw fail(404, "session not found");
+  return c.json(row);
+});
+
+/** Recent pushes to the project: which memory or source changed, and who pushed it. Payloads are not returned. */
+projects.get("/activity", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT e.seq, e.entity_type, e.received_at, (SELECT name FROM "user" WHERE id = e.author_id) AS author,
+            CASE e.entity_type WHEN 'memory' THEN json_extract(e.payload, '$.key') ELSE json_extract(e.payload, '$.label') END AS label,
+            json_extract(e.payload, '$.source_id') AS source_id
+     FROM events e WHERE e.project_id = ? ORDER BY e.seq DESC LIMIT ?`,
+  )
+    .bind(c.get("project").id, clampInt(c.req.query("limit"), 50, 1, 200))
+    .all();
+  return c.json({ events: results });
+});
+
+/** One box for everything shared in the project: memories and indexed sources. */
+projects.get("/search", async (c) => {
+  const q = c.req.query("q")?.trim();
+  if (!q) throw fail(400, "q is required");
+  if (q.length > 500) throw fail(400, "q is longer than 500 characters");
+  const p = c.get("project");
+  const [memories, hits] = await Promise.all([
+    findMemories(c.env.DB, p.id, q, 10),
+    searchShared(c.env.DB, p.id, q, { limit: 10 }),
+  ]);
+  return c.json({ memories: memories.map(({ rank: _, ...m }) => m), hits });
+});
+
 projects.get("/sources", async (c) => c.json({ sources: await listSources(c.env.DB, c.get("project").id) }));
 projects.get("/sources/:id", async (c) => {
   const found = await getSource(c.env.DB, c.get("project").id, c.req.param("id"));
