@@ -15,7 +15,7 @@ cd packages/mcp && bun test test/hooks.test.ts -t "blocks large"   # one file / 
 
 - `packages/mcp`: `bun run src/index.ts` is the CLI (`setup`, `doctor`, `daemon`, `daemon status|stop`, `setup-hooks`; no argument = stdio MCP server). `SIEVE_NO_DAEMON=1` runs the server in-process, useful for debugging.
 - `apps/cloud`: `bun run dev` (Vite + workerd + local D1), `bun run db:migrate:local`, `bun run keys <list|revoke|claim|superadmin grant|revoke|list> [--local]` (keys themselves are created in the console), `bun run deploy`. Local secrets live in `.dev.vars` (see `.dev.vars.example`).
-- The folder is not a git repository yet.
+- Git repo `agungkes/sieve` (private). CI (`.github/workflows/ci.yml`) runs `bun run check` on Ubuntu, macOS and Windows; keep tests portable (path separators, no `sh`-only syntax in assertions, use `test/util.ts` `testSocket()` for daemon addresses, seed SQLite files that get moved or renamed from a separate process because Windows locks open files).
 
 ## Architecture
 
@@ -27,7 +27,7 @@ Three workspaces:
 
 ### Local server (`packages/mcp`)
 
-- `src/index.ts` (no args) is a thin stdio proxy (`daemon/proxy.ts`) to one shared daemon per machine on `~/.sieve/daemon.sock` (`SIEVE_DAEMON_SOCKET` overrides). The proxy spawns the daemon if needed, sends a handshake with the project root and a filtered env, and on daemon restart replays the client's `initialize` and fails only in-flight requests.
+- `src/index.ts` (no args) is a thin stdio proxy (`daemon/proxy.ts`) to one shared daemon per machine on `~/.sieve/daemon.sock`, or a per-user named pipe on Windows (`SIEVE_DAEMON_SOCKET` overrides). The proxy spawns the daemon if needed, sends a handshake with the project root and a filtered env, and on daemon restart replays the client's `initialize` and fails only in-flight requests.
 - `daemon/daemon.ts` runs one `McpServer` per connection via `createSieveServer(project)` (`server.ts`, all tool definitions). Sessions hold no state; `project.ts` caches one SQLite handle per root and one sync worker per cloud config. The daemon restarts itself when the handshake's build hash (hash of `packages/mcp/src` + `packages/core/src`) differs, so source edits take effect on the next session.
 - Per-project index at `~/.sieve/projects/<id>/index.db` (`paths.ts`; `<id>` is `<main repo name>-<first commit>` so worktrees and clones share it; non-git folders and commit-less repos get provisional ids that `project.ts` renames to the commit id later (`identity.json`, `roots.txt` in each index dir); `SIEVE_HOME` overrides the base; `project.ts` moves old `<root>/.sieve/index.db` files there and caches the SQLite handle and sync worker per index file, not per root). Schema in `db/client.ts`: `sources` + `chunks` with two external-content FTS5 tables (`porter unicode61`, `trigram`) kept in sync by insert/delete triggers. Memories (`db/memory.ts`) are mirrored into `sources/chunks` with kind `memory` and id `mem_<hash(key)>`, so `sieve_search` covers them. Output over 4 KB from `sieve_execute`/`sieve_batch` is indexed and summarized instead of returned.
 - `sandbox/runner.ts`: child processes get an env allowlist (`SIEVE_ENV_ALLOW` extends it), their own process group (timeouts kill grandchildren) and a 16 MB output cap. TS/JS scripts get `sdk` (`src/sdk/`) pre-imported; its signatures are documented for `sieve_discover` in `registry/capabilities.ts`, and a test fails if the two drift apart.
