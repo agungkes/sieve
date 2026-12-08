@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { byteLen, truncateBytes } from "@sieve/core";
+import { byteLen, truncateBytes } from "@agungkes/sieve-core";
 
 export const SUMMARY_BYTES = 2048;
 const LINE_CHARS = 160;

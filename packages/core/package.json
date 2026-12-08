@@ -1,10 +1,26 @@
 {
-  "name": "@sieve/core",
+  "name": "@agungkes/sieve-core",
   "version": "0.1.0",
-  "private": true,
+  "description": "Shared core of sieve: sync protocol schemas, Markdown/code-aware chunker, HTML to Markdown, FTS query building and rank fusion.",
+  "license": "UNLICENSED",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "bun": ">=1.2.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agungkes/sieve.git",
+    "directory": "packages/core"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "check": "tsc --noEmit",

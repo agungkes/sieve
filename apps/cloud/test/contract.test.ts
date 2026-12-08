@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
-import { openDb } from "sieve-mcp/src/db/client";
-import { recallMemories, upsertMemory } from "sieve-mcp/src/db/memory";
-import { createCloudAdapter } from "sieve-mcp/src/sync/adapter";
-import { createSyncWorker, memoryEvent } from "sieve-mcp/src/sync/worker";
+import { openDb } from "@agungkes/sieve/src/db/client";
+import { recallMemories, upsertMemory } from "@agungkes/sieve/src/db/memory";
+import { createCloudAdapter } from "@agungkes/sieve/src/sync/adapter";
+import { createSyncWorker, memoryEvent } from "@agungkes/sieve/src/sync/worker";
 import worker from "@worker/index";
 import { createTestEnv } from "./d1";
 import { addKey } from "./helpers";
 
-test("two sieve-mcp instances sync memories through the real worker", async () => {
+test("two sieve instances sync memories through the real worker", async () => {
   const env = createTestEnv();
   const server = Bun.serve({ port: 0, fetch: (req) => worker.fetch(req, env) });
   const key = await addKey(env, "team");

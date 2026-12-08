@@ -8,11 +8,11 @@ import { type ClientHello, connectSocket, type DaemonReply, readFirstLine, write
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { byteLen, chunkMarkdown, formatMemories, htmlToMarkdown, isBlockedIp, MAX_CHUNK_BYTES, RECALL_MAX_BYTES, SNIPPET_BYTES } from "@sieve/core";
+import { byteLen, chunkMarkdown, formatMemories, htmlToMarkdown, isBlockedIp, MAX_CHUNK_BYTES, RECALL_MAX_BYTES, SNIPPET_BYTES } from "@agungkes/sieve-core";
 import { getStats, openDb, recordSavings } from "../src/db/client";
 import { indexContent, search } from "../src/db/fts";
 import { memoryId, recallMemories, upsertMemory } from "../src/db/memory";
-import type { SyncEvent } from "@sieve/core";
+import type { SyncEvent } from "@agungkes/sieve-core";
 import { createCloudAdapter } from "../src/sync/adapter";
 import { createSyncWorker, formatSyncStatus } from "../src/sync/worker";
 import { CAPABILITIES, searchCapabilities } from "../src/registry/capabilities";

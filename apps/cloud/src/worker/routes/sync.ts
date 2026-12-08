@@ -6,7 +6,7 @@ import {
   type SearchResult,
   searchRequestSchema,
   type SyncEvent,
-} from "@sieve/core";
+} from "@agungkes/sieve-core";
 import { Hono } from "hono";
 import { type Principal, requireKey } from "@worker/auth/api-key";
 import { findMemories, writeEvents } from "@worker/db/store";

@@ -3,7 +3,7 @@
  * Claude Code PreToolUse hook: sends large file reads and raw web fetches to sieve instead of the context.
  * Fails open: any error, unknown payload or SIEVE_HOOKS=off lets the tool call through.
  */
-import { isBlockedIp } from "@sieve/core";
+import { isBlockedIp } from "@agungkes/sieve-core";
 import { isAbsolute, relative, resolve } from "node:path";
 
 export const LARGE_READ_BYTES = 16_384;

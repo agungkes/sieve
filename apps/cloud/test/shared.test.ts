@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_PUSH_EVENTS, type SyncEvent } from "@sieve/core";
+import { MAX_PUSH_EVENTS, type SyncEvent } from "@agungkes/sieve-core";
 import app from "@worker/index";
 import { createTestEnv } from "./d1";
 import { addKey } from "./helpers";

@@ -1,4 +1,4 @@
-import { isBlockedIp } from "@sieve/core";
+import { isBlockedIp } from "@agungkes/sieve-core";
 
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 15_000;

@@ -13,8 +13,8 @@
       "name": "@sieve/cloud",
       "version": "0.1.0",
       "dependencies": {
+        "@agungkes/sieve-core": "workspace:*",
         "@modelcontextprotocol/server": "^2.4.0",
-        "@sieve/core": "workspace:*",
         "better-auth": "^1.7.30",
         "class-variance-authority": "^0.7.1",
         "cn": "^0.5.2",
@@ -28,12 +28,12 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@agungkes/sieve": "workspace:*",
         "@cloudflare/vite-plugin": "^1.72.1",
         "@modelcontextprotocol/client": "^2.4.0",
         "@tailwindcss/vite": "^4.3.5",
         "@types/react": "^19.3.3",
         "@types/react-dom": "^19.3.0",
-        "sieve-mcp": "workspace:*",
         "tailwindcss": "^4.3.5",
         "vite": "^8.4.1",
         "vite-ssr-components": "^0.9.0",
@@ -41,28 +41,32 @@
       },
     },
     "packages/core": {
-      "name": "@sieve/core",
+      "name": "@agungkes/sieve-core",
       "version": "0.1.0",
       "dependencies": {
         "zod": "^4.6.7",
       },
     },
     "packages/mcp": {
-      "name": "sieve-mcp",
+      "name": "@agungkes/sieve",
       "version": "0.1.0",
       "bin": {
-        "sieve-mcp": "src/index.ts",
+        "sieve": "src/index.ts",
       },
       "dependencies": {
+        "@agungkes/sieve-core": "workspace:*",
         "@clack/prompts": "^1.9.0",
         "@modelcontextprotocol/client": "^2.4.0",
         "@modelcontextprotocol/server": "^2.4.0",
-        "@sieve/core": "workspace:*",
         "zod": "^4.6.7",
       },
     },
   },
   "packages": {
+    "@agungkes/sieve": ["@agungkes/sieve@workspace:packages/mcp"],
+
+    "@agungkes/sieve-core": ["@agungkes/sieve-core@workspace:packages/core"],
+
     "@babel/code-frame": ["@babel/code-frame@7.29.17", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.17", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA=="],
 
     "@babel/compat-data": ["@babel/compat-data@7.29.17", "", {}, "sha512-pC/HCNB1loXYCLB9S7FDieWKJiXH8LJTUGFvVAm+7hWUKBjL07EcvVITNH9KlXdS/TTSbChZHZCYx/yag6LbRw=="],
@@ -470,8 +474,6 @@
     "@shadcn/registry": ["@shadcn/registry@0.3.1", "", { "dependencies": { "@babel/core": "^7.28.0", "@babel/parser": "^7.28.0", "@babel/plugin-transform-typescript": "^7.28.0", "@babel/preset-typescript": "^7.27.1", "@dotenvx/dotenvx": "^1.48.4", "cn": "^0.2.4", "code-block-writer": "^13.0.3", "deepmerge": "^4.3.1", "execa": "^9.6.0", "fast-glob": "^3.3.3", "fs-extra": "^11.3.1", "fuzzysort": "^3.1.0", "kleur": "^4.1.5", "ora": "^8.2.0", "postcss": "^8.5.23", "prompts": "^2.4.2", "recast": "^0.23.11", "socks": "^2.8.8", "stringify-object": "^5.0.0", "tsconfig-paths": "^4.2.0", "type-fest": "^4.41.0", "undici": "^7.30.1", "zod": "^4.2.0" } }, "sha512-qxnhhXyx96qmxOmfyTThT26Cpk9HbHZPwpwKDPKG5NFVXXyTKmr07xNT42UYl2oRQa6eLNIo0978zyjAAY36rw=="],
 
     "@sieve/cloud": ["@sieve/cloud@workspace:apps/cloud"],
-
-    "@sieve/core": ["@sieve/core@workspace:packages/core"],
 
     "@sindresorhus/is": ["@sindresorhus/is@7.2.0", "", {}, "sha512-P1Cz1dWaFfR4IR+U13mqqiGsLFf1KbayybWwdd2vfctdV6hDpUkgCY0nKOLLTMSoRd/jJNjtbqzf13K8DCCXQw=="],
 
@@ -984,8 +986,6 @@
     "shebang-command": ["shebang-command@2.0.0", "", { "dependencies": { "shebang-regex": "^3.0.0" } }, "sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA=="],
 
     "shebang-regex": ["shebang-regex@3.0.0", "", {}, "sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A=="],
-
-    "sieve-mcp": ["sieve-mcp@workspace:packages/mcp"],
 
     "signal-exit": ["signal-exit@4.1.0", "", {}, "sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw=="],
 

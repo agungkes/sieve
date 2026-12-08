@@ -8,6 +8,20 @@ A local MCP server for Bun. It keeps the model's tool list at eight entries, kee
 
 Everything runs locally and deterministically: chunking, HTML to Markdown, summaries and ranking involve no LLM calls.
 
+
+## Install
+
+Needs [Bun](https://bun.sh) 1.2 or newer.
+
+```sh
+bun add -g @agungkes/sieve
+cd /path/to/your/project
+sieve setup     # connect Claude Code, Cursor or Gemini CLI
+sieve doctor    # check the result
+```
+
+Update with `bun add -g @agungkes/sieve@latest`, then run `sieve upgrade` (or call the `sieve_upgrade` tool) so every agent config, rule and hook matches the new version.
+
 Two ways to connect:
 
 - **stdio (this package).** Each MCP client session starts `sieve`, which is a thin proxy to one shared daemon per machine. All ten tools, local files and shell.
@@ -176,7 +190,7 @@ It fails open: bad input, any error, or `SIEVE_HOOKS=off` lets the call through.
 `sieve_upgrade` (tool) and `sieve upgrade` (CLI) work like context-mode's `ctx_upgrade`: they do not download anything by themselves, they bring the integrations in line with the sieve that is running.
 
 - Finds every place sieve is configured (Claude Code, Cursor, Gemini CLI; project and user scope) and rewrites what is out of date: MCP entries pointing at an old checkout or Bun path, agent rules from an older template, Claude Code hooks pointing at another checkout or missing events. Components added in newer versions are installed too, for example the session journal for local Claude Code installs (skipped when `SIEVE_SESSION=off`). Other servers, hooks and file contents are left alone, and files keep a `.sieve.bak` copy.
-- Reports where sieve runs from. In a git checkout it fetches and says how many commits it is behind; `pull: true` / `--pull` fast-forwards a clean checkout and runs `bun install` (the daemon restarts itself on the next session because the code hash changes). Installed as a package, it points at `bun update -g sieve-mcp`.
+- Reports where sieve runs from. In a git checkout it fetches and says how many commits it is behind; `pull: true` / `--pull` fast-forwards a clean checkout and runs `bun install` (the daemon restarts itself on the next session because the code hash changes). Installed as a package, it points at `bun add -g @agungkes/sieve@latest`.
 - `mode: "uninstall"` / `--uninstall` removes the MCP entries, the sieve rules block (or the Cursor rule file), and sieve's hooks from every settings file, and stops the daemon. `~/.sieve` (every project's index, memories and journal) is deleted only with `purge_data: true` / `--purge-data`.
 - Output is a before/after table. Restart the agents afterwards.
 
@@ -275,7 +289,7 @@ src/
   db/client.ts           bun:sqlite (WAL, busy_timeout 5000), schema, savings metrics
   db/fts.ts              dual FTS5 index + RRF search
   db/memory.ts           memory upsert (last write wins), recall
-  sync/adapter.ts        HTTP client for the @sieve/core endpoints (5 s timeout)
+  sync/adapter.ts        HTTP client for the @agungkes/sieve-core endpoints (5 s timeout)
   sync/worker.ts         outbox flush, pull/apply, status line
   sandbox/runner.ts      Bun.spawn with env allowlist, timeout, output cap
   sandbox/net-guard.ts   SSRF guard: connect-time DNS check (rebinding-safe), redirect re-checks

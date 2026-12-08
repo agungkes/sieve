@@ -11,7 +11,7 @@ import {
   snippetTerms,
   type SyncEvent,
   trigramQuery,
-} from "@sieve/core";
+} from "@agungkes/sieve-core";
 import { HTTPException } from "hono/http-exception";
 import type { Db, Statement } from "./d1";
 

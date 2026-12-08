@@ -9,7 +9,7 @@ import {
   memoryPayloadSchema,
   type SyncEvent,
   byteLen,
-} from "@sieve/core";
+} from "@agungkes/sieve-core";
 import { importSource } from "../db/fts";
 import { type Memory, upsertMemory } from "../db/memory";
 import { type CloudAdapter, CloudError } from "./adapter";

@@ -5,7 +5,7 @@ import {
   type SearchResult,
   searchResponseSchema,
   type SyncEvent,
-} from "@sieve/core";
+} from "@agungkes/sieve-core";
 
 export const SYNC_TIMEOUT_MS = 5000;
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { SyncEvent } from "@sieve/core";
+import type { SyncEvent } from "@agungkes/sieve-core";
 import { superadminListSql, superadminSql } from "@scripts/keys";
 import { sha256Hex } from "@worker/auth/api-key";
 import app from "@worker/index";

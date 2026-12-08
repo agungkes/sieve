@@ -15,7 +15,7 @@ Stack: Tailwind CSS v4 + shadcn/ui. Styles live in `className`; no separate CSS 
 
 ## Imports
 
-- `@/*` is `src/client/*` (browser code). `@worker/*` is `src/worker/*` (Worker code). Tests import `scripts/` through `@scripts/*`, and the Worker reads its version through `@cloud/package.json`. `@sieve/core` stays a package import.
+- `@/*` is `src/client/*` (browser code). `@worker/*` is `src/worker/*` (Worker code). Tests import `scripts/` through `@scripts/*`, and the Worker reads its version through `@cloud/package.json`. `@agungkes/sieve-core` stays a package import.
 - No parent-relative imports (`../`) in `src/`, `test/` or `scripts/`. Same-directory `./` imports are fine, for example a page-local component next to its page.
 - Boundaries: Worker, test and script code never imports `@/`; browser code never imports `@worker/`, `@scripts/` or `@cloud/` (it would pull server code into the browser bundle).
 - The aliases are declared in `tsconfig.json` (Worker, tests, scripts; Bun reads it for `bun test` and `bun run scripts/...`), `src/client/tsconfig.json` (`@/` only) and `vite.config.ts` `resolve.alias` (Vite bundles both the console and the Worker). `test/imports.test.ts` fails on any `../` import or boundary violation.

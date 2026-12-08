@@ -7,7 +7,7 @@ import {
   formatMemories,
   htmlToMarkdown,
   MAX_EVENT_PAYLOAD_BYTES,
-} from "@sieve/core";
+} from "@agungkes/sieve-core";
 // Classic zod: SDK v2 needs Standard Schema's ~standard.jsonSchema, which zod/mini omits, and bundles classic anyway.
 import * as z from "zod";
 import pkg from "@cloud/package.json";

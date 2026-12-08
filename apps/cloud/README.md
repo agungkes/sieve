@@ -368,7 +368,7 @@ Design status: there is no `DESIGN.md`, so the console is a **draft without dire
 | File | Covers |
 |---|---|
 | `test/worker.test.ts` | Sync API: auth, project isolation, push, pull paging, search. |
-| `test/contract.test.ts` | Starts the Worker on a local port and syncs two `sieve-mcp` instances through it. |
+| `test/contract.test.ts` | Starts the Worker on a local port and syncs two `@agungkes/sieve` instances through it. |
 | `test/mcp.test.ts` | `/mcp` through the MCP SDK client: tool list, remember and recall, index and search, stats, project isolation, a 2025-era JSON-RPC client, 401 and 405. |
 | `test/shared.test.ts` | Shared tables filled and deduped by push, the D1 query budget for a full push, the 0002 backfill. |
 | `test/fetch.test.ts` | SSRF guard: private IP literals, hostnames resolving to private IPs (stubbed DNS), schemes, redirect hops. |

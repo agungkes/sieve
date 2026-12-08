@@ -101,6 +101,12 @@ describe("code status and pull", () => {
     sh(upstream, "git", "commit", "-q", "-m", "v1");
     sh(base, "git", "clone", "-q", upstream, "checkout");
     const checkout = join(base, "checkout");
+    // codeStatus only trusts repos that really are a sieve checkout.
+    mkdirSync(join(upstream, "packages", "mcp"), { recursive: true });
+    writeFileSync(join(upstream, "packages", "mcp", "package.json"), JSON.stringify({ name: "@agungkes/sieve" }));
+    sh(upstream, "git", "add", ".");
+    sh(upstream, "git", "commit", "-q", "-m", "layout");
+    sh(checkout, "git", "pull", "-q");
     writeFileSync(join(upstream, "CHANGELOG"), "v2");
     sh(upstream, "git", "add", ".");
     sh(upstream, "git", "commit", "-q", "-m", "v2");
@@ -117,8 +123,19 @@ describe("code status and pull", () => {
     expect(pull(codeStatus(checkout)).after).toContain("local changes");
   }, 60_000);
 
+  test("another repo (for example a project with sieve in node_modules) is never treated as the checkout", () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), "sieve-up-other-")));
+    sh(repo, "git", "init", "-q");
+    writeFileSync(join(repo, "package.json"), "{}");
+    sh(repo, "git", "add", ".");
+    sh(repo, "git", "commit", "-q", "-m", "app");
+    expect(codeStatus(repo).before).toBe("installed package");
+    mkdirSync(join(repo, "node_modules", "@agungkes", "sieve", "src"), { recursive: true });
+    expect(codeStatus(join(repo, "node_modules", "@agungkes", "sieve", "src")).before).toBe("installed package");
+  });
+
   test("outside a git checkout it points at the package manager", () => {
-    expect(codeStatus(realpathSync(mkdtempSync(join(tmpdir(), "plain-")))).after).toContain("bun update -g sieve-mcp");
+    expect(codeStatus(realpathSync(mkdtempSync(join(tmpdir(), "plain-")))).after).toContain("bun add -g @agungkes/sieve@latest");
     expect(ENTRY).toContain("index.ts");
   });
 });

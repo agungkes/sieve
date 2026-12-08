@@ -9,7 +9,7 @@ import {
   makeSnippet,
   snippetTerms,
   trigramQuery,
-} from "@sieve/core";
+} from "@agungkes/sieve-core";
 
 export interface IndexResult {
   sourceId: string;
@@ -138,4 +138,4 @@ export function search(
   }));
 }
 
-export { formatHits, type Hit, SNIPPET_BYTES } from "@sieve/core";
+export { formatHits, type Hit, SNIPPET_BYTES } from "@agungkes/sieve-core";

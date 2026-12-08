@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { connectSocket, writeLine } from "../daemon/common";
 import { sieveHome } from "../paths";
@@ -161,10 +161,21 @@ function git(root: string, args: string[], timeoutMs = 20_000): { ok: boolean; o
   return { ok: proc.exitCode === 0, out: (proc.exitCode === 0 ? proc.stdout : proc.stderr).toString().trim() };
 }
 
+function isSieveCheckout(root: string): boolean {
+  try {
+    return (JSON.parse(readFileSync(join(root, "packages", "mcp", "package.json"), "utf8")) as { name?: string }).name === "@agungkes/sieve";
+  } catch {
+    return false;
+  }
+}
+
 /** Where this sieve runs from, and whether a newer version is available there. */
 export function codeStatus(checkout = dirname(ENTRY)): Row & { root?: string; behind?: number; dirty?: boolean } {
+  const installed: Row = { area: "sieve code", before: "installed package", after: "update with: bun add -g @agungkes/sieve@latest" };
+  // An installed copy can sit inside someone's own repo (node_modules); never treat that repo as the sieve checkout.
+  if (/[\\/]node_modules[\\/]/.test(checkout)) return installed;
   const top = git(checkout, ["rev-parse", "--show-toplevel"]);
-  if (!top.ok) return { area: "sieve code", before: "installed package", after: "update with: bun update -g sieve-mcp" };
+  if (!top.ok || !isSieveCheckout(top.out)) return installed;
   const root = top.out;
   const fetched = git(root, ["fetch", "--quiet"]);
   const behindOut = git(root, ["rev-list", "--count", "HEAD..@{u}"]);

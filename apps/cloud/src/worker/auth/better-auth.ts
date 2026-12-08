@@ -1,4 +1,4 @@
-import { projectIdSchema } from "@sieve/core";
+import { projectIdSchema } from "@agungkes/sieve-core";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { admin, organization } from "better-auth/plugins";

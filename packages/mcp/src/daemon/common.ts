@@ -31,7 +31,7 @@ export function ensureSocketDir(): void {
 
 const SOURCE_DIRS = [
   fileURLToPath(new URL("..", import.meta.url)),
-  dirname(fileURLToPath(import.meta.resolve("@sieve/core"))),
+  dirname(fileURLToPath(import.meta.resolve("@agungkes/sieve-core"))),
 ];
 
 /** Hash of the source on disk. A daemon started from older code sees a different id and restarts itself. */

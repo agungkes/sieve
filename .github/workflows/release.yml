@@ -1,0 +1,40 @@
+name: release
+
+# Push a tag such as v0.1.0 after bumping both package versions; needs the NPM_TOKEN repository secret.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: |
+          git config --global user.name "sieve ci"
+          git config --global user.email "ci@sieve.invalid"
+          git config --global init.defaultBranch main
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - name: Versions match the tag
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for p in packages/core packages/mcp; do
+            v=$(bun -e "console.log(require('./$p/package.json').version)")
+            [ "$v" = "$tag" ] || { echo "$p is $v, tag is $tag"; exit 1; }
+          done
+      # Core first: @agungkes/sieve depends on the exact core version.
+      - run: bun publish --access public
+        working-directory: packages/core
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: bun publish --access public
+        working-directory: packages/mcp
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { byteLen, truncateBytes } from "@sieve/core";
+import { byteLen, truncateBytes } from "@agungkes/sieve-core";
 import { indexContent } from "../db/fts";
 import { isSecretFile } from "../sdk/workspace";
 import { redact } from "./redact";

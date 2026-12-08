@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MAX_EVENT_PAYLOAD_BYTES, MAX_PULL_EVENTS, type SyncEvent } from "@sieve/core";
+import { MAX_EVENT_PAYLOAD_BYTES, MAX_PULL_EVENTS, type SyncEvent } from "@agungkes/sieve-core";
 import worker from "@worker/index";
 import { createTestEnv } from "./d1";
 import { addKey } from "./helpers";

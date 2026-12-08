@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { SyncEvent } from "@sieve/core";
+import type { SyncEvent } from "@agungkes/sieve-core";
 import { claimSql } from "@scripts/keys";
 import { sha256Hex } from "@worker/auth/api-key";
 import { getMigrations } from "better-auth/db/migration";

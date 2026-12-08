@@ -1,4 +1,4 @@
-import { isBlockedIp } from "@sieve/core";
+import { isBlockedIp } from "@agungkes/sieve-core";
 import { type LookupAddress, lookup as dnsLookup } from "node:dns";
 import http from "node:http";
 import https from "node:https";

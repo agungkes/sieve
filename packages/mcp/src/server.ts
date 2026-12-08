@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { relative } from "node:path";
 import * as z from "zod";
-import { byteLen, formatMemories, htmlToMarkdown, truncateBytes } from "@sieve/core";
+import { byteLen, formatMemories, htmlToMarkdown, truncateBytes } from "@agungkes/sieve-core";
 import { EVENT_BODY_BYTES, recordEvent } from "./session/events";
 import { redact } from "./session/redact";
 import { describeEvent, latestSession, summarizeSession } from "./session/summary";

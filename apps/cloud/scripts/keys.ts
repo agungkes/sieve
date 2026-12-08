@@ -9,7 +9,7 @@
  *   bun run keys superadmin grant|revoke <email> [--local]
  *   bun run keys superadmin list [--local]
  */
-import { projectIdSchema } from "@sieve/core";
+import { projectIdSchema } from "@agungkes/sieve-core";
 import { parseArgs } from "node:util";
 
 // wrangler's --command takes no bind parameters, so every interpolated value is validated against a strict pattern first.

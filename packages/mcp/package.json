@@ -1,11 +1,43 @@
 {
-  "name": "sieve-mcp",
+  "name": "@agungkes/sieve",
   "version": "0.1.0",
-  "description": "Local MCP server: TypeScript code mode over a typed sdk, plus SQLite FTS5 indexing of large outputs.",
+  "description": "MCP server that keeps large output out of the agent's context: code mode over a typed sdk, an SQLite FTS5 output sieve, memory and an automatic session journal. Runs on Bun.",
+  "license": "UNLICENSED",
   "type": "module",
-  "private": true,
   "bin": {
     "sieve": "src/index.ts"
+  },
+  "files": [
+    "src",
+    "hooks",
+    "templates",
+    "scripts/install-hooks.ts",
+    "README.md"
+  ],
+  "engines": {
+    "bun": ">=1.2.0"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "cursor",
+    "gemini-cli",
+    "context",
+    "fts5",
+    "bun"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agungkes/sieve.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/agungkes/sieve/tree/main/packages/mcp#readme",
+  "bugs": {
+    "url": "https://github.com/agungkes/sieve/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "start": "bun run src/index.ts",
@@ -18,7 +50,7 @@
     "@clack/prompts": "^1.9.0",
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/server": "^2.4.0",
-    "@sieve/core": "workspace:*",
+    "@agungkes/sieve-core": "workspace:*",
     "zod": "^4.6.7"
   }
 }

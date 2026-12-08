@@ -152,7 +152,7 @@ export async function planSetup(opts: SetupOptions): Promise<Plan> {
     }
   }
   if (opts.mode === "local" && opts.scope === "project" && opts.components.mcp) {
-    notes.push("Project-scope local configs contain absolute paths to this machine's Bun and sieve checkout; teammates should run setup themselves (user scope avoids committing them).");
+    notes.push("Project-scope local configs contain absolute paths to this machine's Bun and sieve install; teammates should run setup themselves (user scope avoids committing them).");
   }
   return { changes, notes };
 }
