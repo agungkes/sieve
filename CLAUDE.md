@@ -17,6 +17,11 @@ cd packages/mcp && bun test test/hooks.test.ts -t "blocks large"   # one file / 
 - `apps/cloud`: `bun run dev` (Vite + workerd + local D1), `bun run db:migrate:local`, `bun run keys <list|revoke|claim|superadmin grant|revoke|list> [--local]` (keys themselves are created in the console), `bun run deploy`. Local secrets live in `.dev.vars` (see `.dev.vars.example`).
 - Git repo `agungkes/sieve` (private). npm packages `@agungkes/sieve` (packages/mcp, CLI `sieve`) and `@agungkes/sieve-core` (packages/core) ship TypeScript sources and are released by tag through `.github/workflows/release.yml`; see `RELEASING.md`. CI (`.github/workflows/ci.yml`) runs `bun run check` on Ubuntu, macOS and Windows; keep tests portable (path separators, no `sh`-only syntax in assertions, use `test/util.ts` `testSocket()` for daemon addresses, seed SQLite files that get moved or renamed from a separate process because Windows locks open files).
 
+## Commits and changelog
+
+- Commit messages follow Conventional Commits: `type(scope): summary` in the imperative, lower case after the colon, no trailing period. Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`. Scopes: `core`, `mcp`, `cloud`, or none for repo-wide changes. A breaking change gets `!` after the scope and a `BREAKING CHANGE:` footer. The body explains why, wrapped at about 72 columns.
+- A change that users of `@agungkes/sieve` or `@agungkes/sieve-core` will notice also adds a changeset in the same commit (`bunx changeset`, or write `.changeset/<name>.md` by hand: front matter naming the package and `patch`/`minor`/`major`, then one or two sentences for users). Tests, CI, refactors and `apps/cloud` changes need none. Releases are cut with `bun run version`; see `RELEASING.md`.
+
 ## Architecture
 
 Three workspaces:

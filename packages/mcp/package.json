@@ -13,6 +13,7 @@
     "templates",
     "scripts/install-hooks.ts",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {

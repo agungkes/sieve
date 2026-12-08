@@ -8,9 +8,11 @@
   ],
   "scripts": {
     "check": "bun run --filter '*' check",
-    "test": "bun run --filter '*' test"
+    "test": "bun run --filter '*' test",
+    "version": "changeset version && bun install"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "@types/bun": "^1.4.5",
     "typescript": "^7.0.2"
   }
