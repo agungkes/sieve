@@ -1,0 +1,152 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/*
+ * Draft without direction (no DESIGN.md): ENERGY 1 / RHYTHM 1 / MOTION 1.
+ * The palette is the one the console had before Tailwind, mapped onto shadcn's variables:
+ * warm neutrals plus one green accent for the action that moves the user forward.
+ * Every text pairing is checked for WCAG AA in both themes.
+ */
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    /* No brand typeface yet: the system UI font, as the console used before Tailwind. */
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --container-page: 52rem;
+    --container-narrow: 34rem;
+    --color-sidebar: var(--sidebar);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-destructive-foreground: var(--destructive-foreground);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+    color-scheme: light;
+    --background: #fbfaf7;
+    --foreground: #1c1b19;
+    --card: #ffffff;
+    --card-foreground: #1c1b19;
+    --popover: #ffffff;
+    --popover-foreground: #1c1b19;
+    --primary: #0b6e4f;
+    --primary-foreground: #ffffff;
+    --secondary: #eeebe4;
+    --secondary-foreground: #1c1b19;
+    --muted: #f1efe9;
+    --muted-foreground: #5c5a55;
+    --accent: #f1efe9;
+    --accent-foreground: #1c1b19;
+    --destructive: #a3261b;
+    --destructive-foreground: #ffffff;
+    --border: #d9d5cc;
+    /* Control edges (inputs, outline buttons) need 3:1 against the page, so they are darker than --border. */
+    --input: #807b71;
+    --ring: #0b6e4f;
+    --radius: 0.3125rem;
+    /* The sidebar sits one step darker than the page so the shell reads as a frame around the content. */
+    --sidebar: #f4f2ec;
+    --sidebar-foreground: #1c1b19;
+    --sidebar-primary: #0b6e4f;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #e6e2d8;
+    --sidebar-accent-foreground: #1c1b19;
+    --sidebar-border: #d9d5cc;
+    --sidebar-ring: #0b6e4f;
+}
+
+.dark {
+    color-scheme: dark;
+    --background: #161614;
+    --foreground: #ecebe6;
+    --card: #1f1f1c;
+    --card-foreground: #ecebe6;
+    --popover: #1f1f1c;
+    --popover-foreground: #ecebe6;
+    --primary: #5cc79a;
+    --primary-foreground: #10261c;
+    --secondary: #2c2b27;
+    --secondary-foreground: #ecebe6;
+    --muted: #2a2925;
+    --muted-foreground: #a9a69d;
+    --accent: #2a2925;
+    --accent-foreground: #ecebe6;
+    --destructive: #ff9b8f;
+    --destructive-foreground: #1a0d0b;
+    --border: #3a3934;
+    --input: #8a867c;
+    --ring: #5cc79a;
+    --sidebar: #1b1b19;
+    --sidebar-foreground: #ecebe6;
+    --sidebar-primary: #5cc79a;
+    --sidebar-primary-foreground: #10261c;
+    --sidebar-accent: #2e2d29;
+    --sidebar-accent-foreground: #ecebe6;
+    --sidebar-border: #3a3934;
+    --sidebar-ring: #5cc79a;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+  /* Elements without their own focus style (links, focused headings) still get a ring that meets 3:1. */
+  :focus-visible {
+    @apply outline-3 outline-offset-2 outline-ring;
+  }
+  h1 {
+    @apply mb-2 text-2xl font-bold;
+  }
+  h2 {
+    @apply mt-8 mb-3 text-xl font-bold;
+  }
+  h3 {
+    @apply mt-6 mb-2 text-base font-bold;
+  }
+  code,
+  pre {
+    @apply font-mono text-sm;
+  }
+  code {
+    overflow-wrap: anywhere;
+  }
+}

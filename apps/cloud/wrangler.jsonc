@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sieve-cloud",
+  "main": "./src/worker/index.tsx",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // BETTER_AUTH_SECRET is a secret: `wrangler secret put BETTER_AUTH_SECRET`, or .dev.vars locally.
+  "vars": {
+    // The Worker's public URL. Replace before deploying; cookies and the origin check depend on it.
+    "BETTER_AUTH_URL": "https://sieve-cloud.example.workers.dev",
+    // Anyone can sign up unless this is "false"; then only people holding a live invite link can.
+    "ALLOW_SIGNUP": "true"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sieve",
+      // Replace with the id printed by `wrangler d1 create sieve`. Local dev works with any value.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

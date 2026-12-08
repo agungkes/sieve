@@ -1,0 +1,310 @@
+import * as p from "@clack/prompts";
+import { existsSync } from "node:fs";
+import { relative, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { type Json, readJson, upsertBlock, writeJson, writeText } from "./files";
+import { probeRemote, probeSync } from "./probe";
+import {
+  AGENT_LABEL,
+  AGENTS,
+  type Agent,
+  agentPaths,
+  CURSOR_RULE_FRONTMATTER,
+  detectAgents,
+  HOOK_MATCHER,
+  hookCommand,
+  isSieveHookCommand,
+  KEY_VAR,
+  type Mode,
+  mcpEntry,
+  RULES_TEMPLATE,
+  type Scope,
+  SERVER_NAME,
+  home,
+  which,
+} from "./targets";
+
+export interface Components {
+  mcp: boolean;
+  rules: boolean;
+  hook: boolean;
+}
+
+export interface SetupOptions {
+  project: string;
+  agents: Agent[];
+  scope: Scope;
+  mode: Mode;
+  cloudUrl?: string;
+  components: Components;
+}
+
+export interface Change {
+  file: string;
+  action: "create" | "update";
+  what: string;
+  apply: () => Promise<void>;
+}
+
+export interface Plan {
+  changes: Change[];
+  notes: string[];
+}
+
+type HookEntry = { type?: string; command?: string; [k: string]: unknown };
+type HookGroup = { matcher?: string; hooks?: HookEntry[]; [k: string]: unknown };
+
+/** Claude Code user scope: replace the server through its CLI, never by editing ~/.claude.json. */
+export async function applyMcpViaClaudeCli(opts: SetupOptions): Promise<void> {
+  const run = async (args: string[]) => {
+    const proc = Bun.spawn(["claude", "mcp", ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+    return { code, err: err.trim() };
+  };
+  await run(["remove", SERVER_NAME, "--scope", "user"]);
+  const added = await run(["add-json", SERVER_NAME, JSON.stringify(mcpEntry("claude", opts)), "--scope", "user"]);
+  if (added.code !== 0) throw new Error(`claude mcp add-json failed: ${added.err}`);
+}
+
+export async function applyMcp(file: string, agent: Agent, opts: SetupOptions): Promise<void> {
+  const config = await readJson(file);
+  const servers = (config.mcpServers ??= {}) as Json;
+  servers[SERVER_NAME] = mcpEntry(agent, opts);
+  await writeJson(file, config);
+}
+
+/** Keeps every other hook; replaces sieve's own entry so reruns never duplicate it. */
+export async function applyHook(file: string): Promise<void> {
+  const settings = await readJson(file);
+  const hooks = (settings.hooks ??= {}) as Record<string, HookGroup[]>;
+  const others = (hooks.PreToolUse ?? [])
+    .map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h) => !isSieveHookCommand(h.command)) }))
+    .filter((g) => g.hooks.length);
+  hooks.PreToolUse = [...others, { matcher: HOOK_MATCHER, hooks: [{ type: "command", command: hookCommand(), timeout: 10 }] }];
+  await writeJson(file, settings);
+}
+
+export async function applyRules(file: string, owned: boolean): Promise<void> {
+  const rules = (await Bun.file(RULES_TEMPLATE).text()).trim();
+  if (owned) return writeText(file, `${CURSOR_RULE_FRONTMATTER}\n${rules}\n`);
+  const current = existsSync(file) ? await Bun.file(file).text() : "";
+  await writeText(file, upsertBlock(current, rules));
+}
+
+/** Validates every target up front (an unreadable config aborts the whole plan) and lists what would change. */
+export async function planSetup(opts: SetupOptions): Promise<Plan> {
+  const changes: Change[] = [];
+  const notes: string[] = [];
+  const action = (file: string): Change["action"] => (existsSync(file) ? "update" : "create");
+  for (const agent of opts.agents) {
+    const paths = agentPaths(agent, opts.scope, opts.project);
+    const label = AGENT_LABEL[agent];
+    if (opts.components.mcp && paths.mcpViaCli) {
+      const what = `${label}: MCP server "${SERVER_NAME}" (${opts.mode}, via claude mcp add-json --scope user)`;
+      if (which("claude")) {
+        changes.push({ file: paths.mcpConfig, action: "update", what, apply: () => applyMcpViaClaudeCli(opts) });
+      } else {
+        notes.push(`claude CLI not found, so the user-scope MCP server was not added. Run: claude mcp add-json ${SERVER_NAME} '${JSON.stringify(mcpEntry("claude", opts))}' --scope user`);
+      }
+    } else if (opts.components.mcp) {
+      await readJson(paths.mcpConfig);
+      changes.push({ file: paths.mcpConfig, action: action(paths.mcpConfig), what: `${label}: MCP server "${SERVER_NAME}" (${opts.mode})`, apply: () => applyMcp(paths.mcpConfig, agent, opts) });
+    }
+    if (opts.components.rules) {
+      if (paths.rules) {
+        const file = paths.rules;
+        changes.push({ file, action: action(file), what: `${label}: agent rules`, apply: () => applyRules(file, paths.rulesOwned) });
+      } else {
+        notes.push(`${label} keeps user-level rules in its settings UI: paste templates/AGENT_RULES.md into Settings > Rules.`);
+      }
+    }
+    if (opts.components.hook && paths.hookSettings) {
+      if (opts.mode === "remote") {
+        notes.push("The Claude Code hook points agents at local-only tools (sieve_execute, sieve_index with path), so it is skipped in remote mode.");
+      } else {
+        await readJson(paths.hookSettings);
+        const file = paths.hookSettings;
+        changes.push({ file, action: action(file), what: `${label}: PreToolUse hook (large reads, WebFetch, curl)`, apply: () => applyHook(file) });
+      }
+    }
+  }
+  if (opts.mode === "local" && opts.scope === "project" && opts.components.mcp) {
+    notes.push("Project-scope local configs contain absolute paths to this machine's Bun and sieve checkout; teammates should run setup themselves (user scope avoids committing them).");
+  }
+  return { changes, notes };
+}
+
+export async function applyPlan(plan: Plan): Promise<void> {
+  for (const change of plan.changes) await change.apply();
+}
+
+const display = (file: string, project: string) => {
+  const rel = relative(project, file);
+  if (!rel.startsWith("..")) return rel;
+  return file.startsWith(home()) ? `~${file.slice(home().length)}` : file;
+};
+
+function normalizeUrl(value: string): string {
+  const url = new URL(value.trim());
+  if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) {
+    throw new Error("use https:// (plain http is only accepted for localhost)");
+  }
+  return url.href.replace(/\/+$/, "").replace(/\/mcp$/, "");
+}
+
+function ask<T>(value: T): Exclude<T, symbol> {
+  if (p.isCancel(value)) {
+    p.cancel("Setup cancelled, nothing was changed.");
+    process.exit(0);
+  }
+  return value as Exclude<T, symbol>;
+}
+
+/** `sieve-mcp setup [--yes] [--agents claude,cursor] [--scope user] [--mode local] [--cloud-url URL] [--skip hook,rules] [--dir PATH]` */
+export async function runSetup(argv: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      yes: { type: "boolean", short: "y", default: false },
+      agents: { type: "string" },
+      scope: { type: "string" },
+      mode: { type: "string" },
+      "cloud-url": { type: "string" },
+      skip: { type: "string", default: "" },
+      dir: { type: "string" },
+    },
+  });
+  const project = resolve(values.dir ?? process.cwd());
+  const skip = new Set(values.skip.split(",").map((s) => s.trim()));
+
+  if (values.yes || !process.stdin.isTTY) {
+    if (!values.yes) throw new Error("No terminal for prompts; rerun with --yes and flags (see --help in the README).");
+    const mode = (values.mode ?? "local") as Mode;
+    const opts: SetupOptions = {
+      project,
+      agents: (values.agents?.split(",").map((a) => a.trim()) as Agent[] | undefined) ?? detectAgents(project),
+      scope: (values.scope ?? (mode === "local" ? "user" : "project")) as Scope,
+      mode,
+      cloudUrl: values["cloud-url"] ? normalizeUrl(values["cloud-url"]) : undefined,
+      components: { mcp: !skip.has("mcp"), rules: !skip.has("rules"), hook: !skip.has("hook") },
+    };
+    if (!opts.agents.length || opts.agents.some((a) => !AGENTS.includes(a))) throw new Error(`--agents must list some of: ${AGENTS.join(", ")}`);
+    if (mode === "remote" && !opts.cloudUrl) throw new Error("--mode remote needs --cloud-url");
+    const plan = await planSetup(opts);
+    await applyPlan(plan);
+    for (const c of plan.changes) console.log(`${c.action === "create" ? "created" : "updated"} ${display(c.file, project)}  (${c.what})`);
+    for (const n of plan.notes) console.log(`note: ${n}`);
+    return;
+  }
+
+  p.intro("sieve setup");
+  const detected = detectAgents(project);
+  const agents = ask(
+    await p.multiselect({
+      message: "Which agents should use sieve?",
+      options: AGENTS.map((a) => ({ value: a, label: AGENT_LABEL[a], hint: detected.includes(a) ? "detected" : undefined })),
+      initialValues: detected.length ? detected : ["claude"],
+      required: true,
+    }),
+  ) as Agent[];
+
+  const mode = ask(
+    await p.select({
+      message: "How should they connect?",
+      options: [
+        { value: "local", label: "Local (stdio)", hint: "all 8 tools incl. shell and files, shared daemon on this machine" },
+        { value: "remote", label: "Remote (HTTP)", hint: "sieve cloud /mcp: memory, search, index; nothing to run locally" },
+      ],
+    }),
+  ) as Mode;
+
+  let cloudUrl: string | undefined;
+  let key: string | undefined;
+  const wantsCloud =
+    mode === "remote" ||
+    ask(await p.confirm({ message: "Sync memories with a sieve cloud project?", initialValue: false }));
+  if (wantsCloud) {
+    cloudUrl = normalizeUrl(
+      ask(
+        await p.text({
+          message: "sieve cloud URL",
+          placeholder: "https://sieve-cloud.<account>.workers.dev",
+          validate: (v) => {
+            try {
+              normalizeUrl(v ?? "");
+            } catch (e) {
+              return e instanceof Error ? e.message : "invalid URL";
+            }
+          },
+        }),
+      ),
+    );
+    key =
+      process.env[KEY_VAR] ||
+      ask(
+        await p.password({
+          message: `API key for this project (from the sieve console). Used only to test the connection; configs reference $${KEY_VAR}.`,
+          validate: (v) => (v?.startsWith("sk_sieve_") ? undefined : "keys start with sk_sieve_"),
+        }),
+      );
+    const spin = p.spinner();
+    spin.start("Testing the connection");
+    const result = mode === "remote" ? await probeRemote(cloudUrl, key) : await probeSync(cloudUrl, key);
+    spin.stop(result.ok ? `Connected: ${result.detail}` : `Connection failed: ${result.detail}`);
+    if (!result.ok && !ask(await p.confirm({ message: "Write the configuration anyway?", initialValue: false }))) {
+      p.cancel("Nothing was changed.");
+      return;
+    }
+  }
+
+  const scope = ask(
+    await p.select({
+      message: "Install for",
+      initialValue: mode === "local" ? "user" : "project",
+      options: [
+        { value: "user", label: "Me, in every project", hint: mode === "local" ? "recommended for local: configs hold paths on this machine" : "home-directory configs" },
+        { value: "project", label: `This project only (${display(project, home())})`, hint: mode === "remote" ? "recommended for remote: shareable with the team" : undefined },
+      ],
+    }),
+  ) as Scope;
+
+  const componentOptions = [
+    { value: "mcp", label: "MCP server config" },
+    { value: "rules", label: "Agent rules", hint: "CLAUDE.md / GEMINI.md / .cursor/rules" },
+  ];
+  if (agents.includes("claude") && mode === "local") {
+    componentOptions.push({ value: "hook", label: "Claude Code hook", hint: "steers large reads, WebFetch and curl to sieve" });
+  }
+  const picked = ask(
+    await p.multiselect({ message: "What to install", options: componentOptions, initialValues: componentOptions.map((o) => o.value), required: true }),
+  ) as string[];
+
+  const opts: SetupOptions = {
+    project,
+    agents,
+    scope,
+    mode,
+    cloudUrl,
+    components: { mcp: picked.includes("mcp"), rules: picked.includes("rules"), hook: picked.includes("hook") },
+  };
+  let plan: Plan;
+  try {
+    plan = await planSetup(opts);
+  } catch (e) {
+    p.cancel(e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  }
+  p.note(
+    [...plan.changes.map((c) => `${c.action === "create" ? "+" : "~"} ${display(c.file, project)}\n  ${c.what}`), ...plan.notes.map((n) => `! ${n}`)].join("\n"),
+    "Planned changes",
+  );
+  if (!ask(await p.confirm({ message: "Apply these changes?" }))) {
+    p.cancel("Nothing was changed.");
+    return;
+  }
+  await applyPlan(plan);
+  p.log.success(`Wrote ${plan.changes.length} file(s). Existing files were backed up as <file>.sieve.bak.`);
+  const next = ["Restart the agents (or reload MCP servers) to pick up the config.", "Check everything with: sieve-mcp doctor"];
+  if (cloudUrl && !process.env[KEY_VAR]) next.unshift(`Add to your shell profile (not to the repo): export ${KEY_VAR}=${key}`);
+  p.outro(next.join("\n"));
+}

@@ -1,0 +1,148 @@
+import { unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+const SDK_PATH = fileURLToPath(new URL("../sdk/index.ts", import.meta.url));
+/** Variables Windows programs (cmd.exe, Bun, git) need to start at all; none of them carry secrets. */
+export const WINDOWS_BASE_ENV = ["SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "WINDIR"];
+const ENV_ALLOW = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TZ", ...WINDOWS_BASE_ENV];
+
+const isWindows = process.platform === "win32";
+
+/** `sh -c` where it exists (always on macOS/Linux, with Git for Windows on Windows), otherwise `cmd.exe /d /s /c`. */
+export function shellCommand(code: string, env: Record<string, string | undefined> = process.env): string[] {
+  if (!isWindows) return ["sh", "-c", code];
+  const sh = Bun.which("sh", { PATH: env.PATH ?? env.Path ?? "" });
+  return sh ? [sh, "-c", code] : ["cmd.exe", "/d", "/s", "/c", code];
+}
+
+/** Kills a child and everything it started. Windows has no process groups, so use taskkill's tree mode there. */
+function killTree(pid: number, fallback: () => void): void {
+  if (isWindows) {
+    Bun.spawnSync(["taskkill", "/PID", String(pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", windowsHide: true });
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    fallback();
+  }
+}
+
+export type Language = "typescript" | "javascript" | "shell";
+
+export interface RunResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  truncated: boolean;
+  durationMs: number;
+}
+
+const SYNC_VARS = ["SIEVE_CLOUD_URL", "SIEVE_API_KEY", "SIEVE_PROJECT_ID", "SIEVE_ENV_ALLOW"];
+
+export type SessionEnv = Record<string, string>;
+
+const allowedKeys = (source: Record<string, string | undefined>) => [
+  ...ENV_ALLOW,
+  ...(source.SIEVE_ENV_ALLOW ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+];
+
+/** What a client session hands to the daemon: allowlisted variables plus the sync settings, nothing else. */
+export function forwardedEnv(source: Record<string, string | undefined> = process.env): SessionEnv {
+  const env: SessionEnv = {};
+  for (const key of [...allowedKeys(source), ...SYNC_VARS]) {
+    const value = source[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+}
+
+/** Only allowlisted variables reach child processes; extend with SIEVE_ENV_ALLOW="GITHUB_TOKEN,OTHER". */
+export function sanitizedEnv(source: Record<string, string | undefined>, root: string): SessionEnv {
+  const env: SessionEnv = { SIEVE_ROOT: root, NO_COLOR: "1", FORCE_COLOR: "0" };
+  for (const key of allowedKeys(source)) {
+    const value = source[key];
+    if (value !== undefined) env[key] = value;
+  }
+  return env;
+}
+
+export interface RunOptions {
+  root: string;
+  env: SessionEnv;
+  timeoutMs?: number;
+}
+
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+
+export async function run(cmd: string[], { root, env, timeoutMs = DEFAULT_TIMEOUT_MS }: RunOptions): Promise<RunResult> {
+  const started = performance.now();
+  // POSIX: own process group so a timeout also kills grandchildren that would otherwise keep the pipes open.
+  const proc = Bun.spawn(cmd, {
+    cwd: root,
+    env: sanitizedEnv(env, root),
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    detached: !isWindows,
+    windowsHide: true,
+  });
+  const killGroup = () => killTree(proc.pid, () => proc.kill("SIGKILL"));
+  let timedOut = false;
+  let truncated = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killGroup();
+  }, timeoutMs);
+
+  let budget = MAX_OUTPUT_BYTES;
+  const read = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
+    const parts: Uint8Array[] = [];
+    for await (const chunk of stream) {
+      if (chunk.byteLength > budget) {
+        parts.push(chunk.subarray(0, budget));
+        budget = 0;
+        truncated = true;
+        killGroup();
+        break;
+      }
+      budget -= chunk.byteLength;
+      parts.push(chunk);
+    }
+    return new TextDecoder().decode(Buffer.concat(parts)).replace(ANSI, "");
+  };
+
+  try {
+    const [stdout, stderr] = await Promise.all([read(proc.stdout), read(proc.stderr)]);
+    const exitCode = await proc.exited;
+    return { stdout, stderr, exitCode, timedOut, truncated, durationMs: performance.now() - started };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Shell runs via `sh -c`; TS/JS is written to a temp file with `sdk` pre-imported and run with this Bun binary. */
+export async function runCode(language: Language, code: string, opts: RunOptions): Promise<RunResult> {
+  if (language === "shell") return run(shellCommand(code, opts.env), opts);
+  const file = join(tmpdir(), `sieve-exec-${crypto.randomUUID()}.${language === "typescript" ? "ts" : "js"}`);
+  await Bun.write(file, `import { sdk } from ${JSON.stringify(SDK_PATH)};\n${code}\n`);
+  try {
+    return await run([process.execPath, "run", file], opts);
+  } finally {
+    await unlink(file).catch(() => {});
+  }
+}
+
+export function formatRun(r: RunResult, timeoutMs: number): string {
+  const status = r.timedOut ? `timed out after ${timeoutMs}ms` : `exit ${r.exitCode}`;
+  const notes = [status, `${Math.round(r.durationMs)}ms`];
+  if (r.truncated) notes.push(`output capped at ${MAX_OUTPUT_BYTES} bytes`);
+  return [r.stdout.trimEnd(), r.stderr.trim() ? `[stderr]\n${r.stderr.trimEnd()}` : "", `[${notes.join(", ")}]`]
+    .filter(Boolean)
+    .join("\n");
+}

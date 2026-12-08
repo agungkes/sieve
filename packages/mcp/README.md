@@ -1,0 +1,260 @@
+# sieve
+
+A local MCP server for Bun. It keeps the model's tool list at eight entries, keeps large outputs out of the context window, and remembers notes across sessions with optional cloud sync.
+
+- **Code mode.** Instead of one MCP tool per API endpoint, the model calls `sieve_discover` to read the TypeScript signatures it needs, then writes one script for `sieve_execute`. The script gets a typed `sdk` object (HTTP, REST/OpenAPI clients, GitHub, project files, git), so it can call several APIs, loop and filter in a single turn and print only the result.
+- **Memory.** `sieve_remember` stores notes by key in the same SQLite file; `sieve_recall` finds them again. With `SIEVE_CLOUD_URL` set, notes sync between machines through a background outbox, and the server keeps working offline.
+- **Output sieve.** Any output over 4 KB is chunked, stored in a SQLite FTS5 index under `~/.sieve/projects/`, and replaced by a short digest. The model pulls back what it needs with `sieve_search`.
+
+Everything runs locally and deterministically: chunking, HTML to Markdown, summaries and ranking involve no LLM calls.
+
+Two ways to connect:
+
+- **stdio (this package).** Each MCP client session starts `sieve-mcp`, which is a thin proxy to one shared daemon per machine. All eight tools, local files and shell.
+- **HTTP (remote).** Point the client at the `/mcp` endpoint of the deployed `apps/cloud` Worker. Memory, search and indexing straight from D1, nothing to install; no shell or file tools. See `apps/cloud/README.md`.
+
+## Tools
+
+| Tool | Input | What it does |
+|---|---|---|
+| `sieve_discover` | `{ query }` | Signatures and examples for the `sdk.*` helpers matching a keyword. `"all"` returns only names with one-line descriptions. |
+| `sieve_execute` | `{ language, code, intent?, timeout_ms? }` | Runs TypeScript/JavaScript with `sdk` pre-imported, or a shell command. Default timeout 30 s. Output over 4 KB is indexed; `intent` picks the chunks to return, otherwise you get head, tail and error-like lines. |
+| `sieve_batch` | `{ commands, queries? }` | Runs shell commands in order, indexes each output, searches all of them with `queries`, and returns one status line per command plus the matching snippets. |
+| `sieve_index` | `{ url? \| path? \| text?, label?, share_to_cloud? }` | Indexes a URL, a project file or raw text. Returns `source_id`, chunk count and byte size only. `share_to_cloud` also queues the chunks for sync. |
+| `sieve_search` | `{ queries, source_id?, limit? }` | Dual FTS5 search with Reciprocal Rank Fusion. 5 hits per query by default, snippets capped at 800 bytes. |
+
+In `sieve_search` and `sieve_batch`, `queries` takes a string or a list, and `query` is accepted as the same thing. Indexed `sieve_execute` output is labelled with its `intent`, else the script's first comment, else its first non-import line.
+| `sieve_stats` | `{}` | Bytes intercepted vs bytes sent to the model, with estimated tokens saved (bytes / 4), plus one cloud sync status line. It counts tool output only: data a `sieve_execute` script reads and filters internally never reaches the context and is not part of the number. |
+| `sieve_remember` | `{ key, content, tags?, scope? }` | Saves or replaces the note under `key`. `scope` is `"cloud"` by default when `SIEVE_CLOUD_URL` is set, otherwise `"local"`. Cloud notes go to the sync outbox. |
+| `sieve_recall` | `{ query?, limit? }` | Pulls cloud updates (waits at most 1 s), then returns FTS matches for `query`, or the newest notes when it is empty. 10 notes by default, output capped at 2 KB. |
+
+## Setup
+
+```sh
+cd sieve          # repo root (Bun workspace)
+bun install
+bun run check     # every workspace: typecheck, tests, builds
+```
+
+The project root is `SIEVE_ROOT` if set, otherwise the directory the client launches the server from. Shell commands, scripts and file tools work relative to it.
+
+Each project's index (memories, indexed output, stats, sync outbox) lives outside the repo, in `~/.sieve/projects/<id>/index.db`, so there is nothing to gitignore:
+
+- In a git repo `<id>` is `<main repo name>-<first 8 chars of the first commit>`, for example `sieve-3f9a1c2b`. Every worktree, subfolder and clone of the same repo shares one index, and it survives moving or renaming the folder. `roots.txt` next to the index lists the checkouts that used it.
+- A folder that is not a git repo yet uses `<folder name>-<hash of the path>`, and a repo without commits uses its git dir. These ids are provisional: after `git init` and after the first commit, the next session renames the existing index to the new id, so memories from the greenfield phase carry over. Only provisional indexes that list this folder in `roots.txt` are taken over; an index keyed by a commit is never inherited by a different repo that later appears at the same path. Moving a folder while it is still provisional starts a new index.
+- `SIEVE_HOME` moves everything (indexes and the daemon socket) away from `~/.sieve`.
+- Older versions kept the index at `<project>/.sieve/index.db`. The first session moves it: the copy is made with `VACUUM INTO`, checked with `integrity_check` and row counts, and only then is the old file deleted. If anything fails, sieve keeps using the old file. When two worktrees each had an old index, only the first one moves; `doctor` points out the leftover.
+
+### Connect your agents: `setup` and `doctor`
+
+From inside the project you want to use sieve in:
+
+```sh
+bun run /ABS/PATH/sieve/packages/mcp/src/index.ts setup     # interactive
+bun run /ABS/PATH/sieve/packages/mcp/src/index.ts doctor    # verify
+```
+
+`setup` asks which agents to connect (Claude Code, Cursor and Gemini CLI are detected), local (stdio) or remote (HTTP to sieve cloud), optional cloud sync with a connection test, user or project scope, and which parts to install (MCP server config, agent rules, the Claude Code hook). It shows every file it will create or change and writes nothing until you confirm. Existing files keep a `<file>.sieve.bak` copy; other servers, hooks and settings are preserved; reruns replace sieve's own entries.
+
+- Secrets are never written: configs reference `$SIEVE_API_KEY` in each client's syntax (`${SIEVE_API_KEY}` for Claude Code and Gemini CLI, `${env:SIEVE_API_KEY}` for Cursor), and setup prints the `export` line for your shell profile.
+- The local entry uses the absolute path of your Bun binary, because GUI-launched clients often lack `~/.bun/bin` on `PATH`. That makes project-scope local configs machine-specific, so setup defaults to user scope for local and project scope for remote.
+- Claude Code user scope goes through `claude mcp add-json --scope user` instead of editing `~/.claude.json`. Cursor user rules live in its settings UI, so setup tells you to paste them there.
+- Non-interactive: `setup --yes --agents claude,cursor --scope user --mode local [--cloud-url URL] [--skip hook,rules] [--dir PATH]`.
+
+`doctor` checks, and prints a fix for anything wrong (exit code 1 on a failure, `--json` for scripts, `--skip-e2e` to skip the live session):
+
+| Area | What it verifies |
+|---|---|
+| Runtime | Bun version, SQLite FTS5 with the trigram tokenizer |
+| Daemon | running or startable, socket directory permissions, stale build |
+| Local session | starts a real session through the daemon, lists the 8 tools, calls `sieve_stats`, reports the cloud sync line |
+| Project | where the index lives and what is in it, old in-repo indexes waiting to move or left over, sync events rejected or waiting in the outbox |
+| Each agent, project and user scope | config parses, the Bun binary and sieve entry exist and belong to this checkout, referenced env vars are set, Cursor has `SIEVE_ROOT`, remote `/mcp` answers with your key, cloud sync accepts your key, rules are present and current |
+| Claude Code hook | runs the configured hook command on a large and a small file and checks it denies only the large one; warns if `SIEVE_HOOKS=off` or the hook exists without a sieve server |
+
+The manual configs below are what `setup` writes; use them if you prefer to edit files yourself. Replace `/ABS/PATH/sieve` with the folder you cloned this repo into.
+
+### The shared daemon
+
+`sieve-mcp` does not run the tools itself. It connects to `~/.sieve/daemon.sock` (starting the daemon if nothing is listening) and pipes MCP messages through. Every session tells the daemon its project root and its environment (only the allowlisted variables, `SIEVE_ENV_ALLOW` extras and the `SIEVE_*` sync settings), so one daemon serves any number of sessions across projects, and two sessions never see each other's root or tokens.
+
+- The daemon keeps no per-session state: it caches one SQLite handle and sync worker per project and nothing else. If it restarts, each proxy reconnects, replays the session's `initialize`, and fails only the requests that were in flight (JSON-RPC error, "retry it").
+- It restarts itself when the source on disk changes (the handshake carries a hash of the code), and exits after 15 idle minutes (`SIEVE_DAEMON_IDLE_MS`).
+- It runs from `~/.sieve` with only `PATH` and `HOME`, so a project's `.env` never leaks into it. Its log is `~/.sieve/daemon.log`; the socket is mode 0600 in a 0700 directory.
+- `bun run src/index.ts daemon status` shows pid, sessions and open projects; `daemon stop` stops it; `daemon` runs it in the foreground.
+- `SIEVE_NO_DAEMON=1` runs everything inside the stdio process like before (handy for debugging). `SIEVE_DAEMON_SOCKET` moves the socket.
+- Windows: the daemon listens on a named pipe (`\\.\pipe\sieve-<hash of SIEVE_HOME>`, one per user) instead of a socket file. Sandbox timeouts kill the whole process tree with `taskkill /T /F`. `language: "shell"` and `sieve_batch` use `sh -c` when an `sh` is on `PATH` (Git for Windows provides one) and fall back to `cmd.exe /d /s /c`. CI runs the full test suite on Windows, macOS and Linux (`.github/workflows/ci.yml`).
+
+### Claude Code (`.mcp.json` in the project root)
+
+```json
+{
+  "mcpServers": {
+    "sieve": {
+      "command": "bun",
+      "args": ["run", "/ABS/PATH/sieve/packages/mcp/src/index.ts"],
+      "env": {
+        "SIEVE_ENV_ALLOW": "GITHUB_TOKEN",
+        "GITHUB_TOKEN": "${GITHUB_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Or from the CLI: `claude mcp add sieve --scope project -- bun run /ABS/PATH/sieve/packages/mcp/src/index.ts`.
+
+### Cursor (`.cursor/mcp.json`)
+
+```json
+{
+  "mcpServers": {
+    "sieve": {
+      "command": "bun",
+      "args": ["run", "/ABS/PATH/sieve/packages/mcp/src/index.ts"],
+      "env": {
+        "SIEVE_ROOT": "${workspaceFolder}",
+        "SIEVE_ENV_ALLOW": "GITHUB_TOKEN",
+        "GITHUB_TOKEN": "${env:GITHUB_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+### Gemini CLI (`.gemini/settings.json`)
+
+```json
+{
+  "mcpServers": {
+    "sieve": {
+      "command": "bun",
+      "args": ["run", "/ABS/PATH/sieve/packages/mcp/src/index.ts"],
+      "env": {
+        "SIEVE_ROOT": "/ABS/PATH/your-project",
+        "SIEVE_ENV_ALLOW": "GITHUB_TOKEN",
+        "GITHUB_TOKEN": "$GITHUB_TOKEN"
+      },
+      "timeout": 60000
+    }
+  }
+}
+```
+
+The `GITHUB_TOKEN` lines are optional. Without them `sdk.apis.github` works unauthenticated at 60 requests per hour.
+
+### Agent rules and hooks
+
+`templates/AGENT_RULES.md` is the snippet that tells an agent how to use sieve: recall at session start, code mode for multi-step work, index instead of pasting large output, remember decisions. Paste it into `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` or Cursor rules.
+
+For Claude Code, one command installs both the rules and an enforcement hook into a project:
+
+```sh
+bun run setup:hooks /path/to/your-project      # from packages/mcp
+bun run /ABS/PATH/sieve/packages/mcp/src/index.ts setup-hooks   # from inside the project
+```
+
+It merges a `PreToolUse` hook into `.claude/settings.local.json` (other settings and hooks are kept) and adds the rules to `CLAUDE.md` between `<!-- sieve:start -->` and `<!-- sieve:end -->`. Running it again replaces sieve's entries instead of adding new ones. If `settings.local.json` is not valid JSON it stops without changing anything.
+
+The hook (`hooks/pre-tool-use.ts`, about 30 ms per call) denies, with a message pointing to the right sieve tool:
+
+| Call | Denied when | Let through |
+|---|---|---|
+| `Read` | the file is over 16 KB and neither `offset` nor `limit` is set | images, PDFs, notebooks, small files, ranged reads |
+| `WebFetch` | always | |
+| `Bash` | `curl`/`wget` to a public host | localhost and private IPs, `-o`/`-O`/`> file` downloads, `-I`, commands containing `# sieve-allow` |
+
+It fails open: bad input, any error, or `SIEVE_HOOKS=off` lets the call through. Install the hook only where the sieve MCP server is configured, otherwise the agent is pointed at tools it does not have.
+
+## Example: discover, then execute
+
+`sieve_discover({ query: "github issues" })` returns:
+
+```ts
+sdk.apis.github.issues: issues(owner: string, repo: string, query?: { state?: "open" | "closed" | "all"; ... }): Promise<Array<{ number: number; title: string; labels: { name: string }[]; pull_request?: { url: string }; ... }>>
+```
+
+Then one `sieve_execute` call does the work:
+
+```ts
+const issues = await sdk.apis.github.issues("oven-sh", "bun", { state: "open", per_page: 100 });
+const byLabel = Object.groupBy(issues.filter((i) => !i.pull_request).flatMap((i) => i.labels), (l) => l.name);
+console.log(Object.entries(byLabel).map(([k, v]) => `${k}: ${v!.length}`).sort().join("\n"));
+```
+
+## Adding your own API
+
+1. Write a client in `src/sdk/` with `createRestClient` from `src/sdk/http.ts` (see `createGitHubClient` for the pattern: typed response interfaces, one method per endpoint, `rest` as an escape hatch).
+2. Add it under `apis` in `src/sdk/index.ts`.
+3. Add one `Capability` entry per method in `src/registry/capabilities.ts`. `bun test` fails if an entry points at a method that does not exist on `sdk`.
+4. If it needs a secret, pass it in the client config `env` and list it in `SIEVE_ENV_ALLOW`.
+
+## How indexing works
+
+- **Chunker** (`src/db/chunker.ts`): splits on Markdown headings and blank lines into chunks of at most 4,096 bytes. A fenced code block stays in one chunk; a single fence larger than 4 KB is cut by lines and every piece is re-wrapped in the same fence. Each chunk keeps its heading path (`Install > macOS`).
+- **HTML** goes through Bun's `HTMLRewriter`: `script`, `style`, `nav`, `head`, `svg`, `iframe`, `noscript`, `template` and `button` are dropped; headings, lists, links, tables and `<pre>` become Markdown.
+- **Two FTS5 tables** share one content table: `chunks_porter` (`porter unicode61`) for natural language and `chunks_trigram` for substrings such as `src/db/fts.ts` or `parseConf`. Both rank with BM25 (headings weighted 2x), then merge with `score = Σ 1 / (60 + rank)`. User input is always quoted, so FTS5 operators cannot break a query; if both tables return nothing, a `LIKE` substring scan runs instead.
+- **Dedup:** `source_id` is a hash of the content, so indexing identical output twice reuses the first copy.
+
+## Memory and cloud sync
+
+Notes live in the `memories` table. Each note is also indexed as a source with kind `memory` (its id is a hash of the key), so the dual-FTS search covers it and `sieve_search` finds notes next to indexed output. Saving the same key again replaces the text and its index entries.
+
+Cloud sync is off until `SIEVE_CLOUD_URL` is set (see `.env.example`). Bun loads `.env` from the directory it starts in, so the variables can live in the project's `.env` or in the MCP client's `env` block.
+
+- **Push.** `sieve_remember` with scope `cloud` and `sieve_index` with `share_to_cloud` write an event to `sync_outbox` and start a flush in the background, so the tool replies at once. The worker also retries every 60 s. Sent events are deleted. Network errors, 5xx, 401, 403, 408 and 429 leave events pending; any other 4xx marks the batch `failed` so it cannot block newer events.
+- **Pull.** `sieve_recall` fetches remote events (up to 10 pages while the server reports `has_more`). Notes merge by key, last `updated_at` wins. Shared chunks are imported with kind `shared` and never overwrite local data. Every pulled event is validated; invalid ones are skipped.
+- **Size limit.** One event may carry at most 1.5 MB (`MAX_EVENT_PAYLOAD_BYTES`), because D1 caps rows at 2 MB. `sieve_index` still indexes a larger source locally and says it was not shared.
+- **Offline.** With no URL, or an unreachable one, every tool keeps working on local data and the outbox keeps growing until a push succeeds. `sieve_stats` shows `Offline / Local-Only` or `Connected`, plus the pending count.
+- **Not synced:** deletes (there is no forget tool yet), and switching a note from `cloud` back to `local` does not remove it remotely.
+
+The cloud side is `apps/cloud` in this repo (Cloudflare Worker + D1). The wire format, limits and validation live in `packages/core` and are imported by both sides, so the two cannot drift apart. Each API key belongs to one project: leave `SIEVE_PROJECT_ID` empty and the key decides, or set it and the server rejects a mismatch with 403. `adapter.search()` calls the cloud's FTS search but no tool uses it yet; `sieve_recall` searches the local copy.
+
+## Security model
+
+Read this before pointing sieve at anything you care about.
+
+- `sieve_execute` and `sieve_batch` run code as **your user**, in a child process with cwd set to the project root. The child gets an allowlisted environment (`PATH`, `HOME`, `USER`, `LANG`, `TERM`, `TMPDIR`, `TZ` plus anything in `SIEVE_ENV_ALLOW`), its own process group (a timeout kills grandchildren too) and a 16 MB output cap. It is **not** a filesystem or network sandbox. Wrap the server in a container or `sandbox-exec` if you need that.
+- `sdk.fs.*` and `sieve_index({ path })` resolve symlinks and refuse paths outside the project root. Shell commands can still read anything your user can.
+- `.env` files (`.env`, `.env.local`, ...) are never returned by `sdk.fs.list` or searched by `sdk.fs.grep`, in a git repo or not, and `sieve_index` refuses to index them, so secrets do not end up in the search index. `sdk.fs.read(".env")` still works when a script asks for it by name. Outside git, listing also skips `node_modules`, `.git` and `.sieve`.
+- `sdk.git.status()` returns `{ isRepo: false, branch: "", files: [] }` outside a git repo, and `sdk.git.log()` / `sdk.git.diff()` return `[]` / `""`, instead of throwing.
+- `sieve_index({ url })` refuses loopback, RFC 1918, link-local, CGNAT, multicast, `::1`, `fc00::/7`, `fe80::/10` and IPv4-mapped forms of those, on the first request and on every redirect (max 5). The check runs inside the socket's DNS lookup, so the address that was checked is the address the connection uses: a DNS-rebinding server cannot answer "public" to the check and "127.0.0.1" to the connection. Bodies are capped at 10 MB with a 15 s timeout.
+- `sdk.http.*` inside scripts is not SSRF-guarded on purpose, so scripts can reach local dev APIs.
+- Cloud sync sends note text and shared chunks to `SIEVE_CLOUD_URL` and nothing else; exec output stays local unless you index it with `share_to_cloud`. Use an `https://` URL outside local development. `SIEVE_API_KEY` is not in the script env allowlist.
+
+## Layout
+
+```text
+src/
+  index.ts               CLI: stdio proxy (default), `setup`, `doctor`, `daemon`, `daemon status|stop`, `setup-hooks`
+  setup/setup.ts         interactive and --yes installer: plan, confirm, apply with backups
+  setup/doctor.ts        integration checks with fixes, --json
+  setup/targets.ts       per-agent config paths, entries and env-reference syntax
+  setup/probe.ts         live checks: local session, remote /mcp, sync API key
+  setup/files.ts         JSON merge that refuses invalid files, marked-block upsert
+  server.ts              createSieveServer(project): the eight tools
+  project.ts             per-root context (SQLite handle, sync worker), cached by the daemon
+  daemon/daemon.ts       unix-socket daemon, one MCP session per connection, idle exit, build check
+  daemon/proxy.ts        stdio bridge with auto-spawn and initialize replay
+  daemon/common.ts       socket path, handshake, build hash, socket transport
+  sdk/index.ts           the `sdk` object injected into scripts
+  sdk/http.ts            fetchJson, createRestClient, GitHub REST wrapper
+  sdk/workspace.ts       root-confined fs.read/list/grep, git log/status/diff
+  registry/capabilities.ts  signatures + keyword search for sieve_discover
+  db/client.ts           bun:sqlite (WAL, busy_timeout 5000), schema, savings metrics
+  db/fts.ts              dual FTS5 index + RRF search
+  db/memory.ts           memory upsert (last write wins), recall
+  sync/adapter.ts        HTTP client for the @sieve/core endpoints (5 s timeout)
+  sync/worker.ts         outbox flush, pull/apply, status line
+  sandbox/runner.ts      Bun.spawn with env allowlist, timeout, output cap
+  sandbox/net-guard.ts   SSRF guard: connect-time DNS check (rebinding-safe), redirect re-checks
+hooks/pre-tool-use.ts    Claude Code PreToolUse hook (large reads, WebFetch, curl/wget)
+scripts/install-hooks.ts `setup:hooks`: merges the hook and CLAUDE.md rules into a project
+templates/AGENT_RULES.md agent rules snippet for CLAUDE.md / AGENTS.md / GEMINI.md / Cursor
+test/sieve.test.ts       unit tests, in-process stdio test, shared-daemon test
+test/hooks.test.ts       hook decisions, hook process, installer merge
+test/setup.test.ts       setup plans per agent/scope/mode, idempotency, doctor pass/fail cases
+test/review-fixes.test.ts  non-git sdk behavior, .env exclusion, query aliases, labels, discover "all"
+```
+
+Chunking, HTML to Markdown, RRF, snippets, the private-IP check and the memory formatter live in `packages/core` because the cloud Worker uses them too.

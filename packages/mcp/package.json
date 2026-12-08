@@ -1,0 +1,24 @@
+{
+  "name": "sieve-mcp",
+  "version": "0.1.0",
+  "description": "Local MCP server: TypeScript code mode over a typed sdk, plus SQLite FTS5 indexing of large outputs.",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "sieve-mcp": "src/index.ts"
+  },
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check": "tsc --noEmit && bun test && bun build src/index.ts --no-bundle --outdir dist",
+    "setup:hooks": "bun run scripts/install-hooks.ts"
+  },
+  "dependencies": {
+    "@clack/prompts": "^1.9.0",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@sieve/core": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

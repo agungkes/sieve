@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local development. Generate the secret with: openssl rand -base64 32
+BETTER_AUTH_SECRET=
+BETTER_AUTH_URL=http://localhost:5173
+# Optional: extra origins allowed to use the console, comma separated.
+TRUSTED_ORIGINS=
+# Optional: "false" makes sign-up invite-only. Anyone can sign up otherwise.
+ALLOW_SIGNUP=

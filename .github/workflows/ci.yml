@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      # Tests create git repos and commits in temp dirs.
+      - run: |
+          git config --global user.name "sieve ci"
+          git config --global user.email "ci@sieve.invalid"
+          git config --global init.defaultBranch main
+      - run: bun install --frozen-lockfile
+      - run: bun run check

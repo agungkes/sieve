@@ -1,0 +1,20 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Worker, tests and scripts: Hono JSX. The browser app has its own tsconfig in src/client (React JSX, DOM).
+    // DOM: the tests use web-standard Request and fetch types the same way the Worker runtime does.
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "hono/jsx",
+    "resolveJsonModule": true,
+    // Bun (tests, scripts) and tsc read these; vite.config.ts mirrors them. test/imports.test.ts enforces the boundaries.
+    // `@/` is only here for the shadcn CLI, which reads aliases from this file; Worker, test and script code never import it.
+    "paths": {
+      "@worker/*": ["./src/worker/*"],
+      "@scripts/*": ["./scripts/*"],
+      "@cloud/package.json": ["./package.json"],
+      "@/*": ["./src/client/*"]
+    }
+  },
+  "include": ["src/worker", "test", "scripts", "vite.config.ts"]
+}

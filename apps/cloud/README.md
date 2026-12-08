@@ -1,0 +1,388 @@
+# @sieve/cloud
+
+Cloud side of sieve, running on Cloudflare Workers with D1. One Worker serves:
+
+- the sync API that local `sieve-mcp` daemons push to and pull from (`/v1/sync/*`),
+- a remote MCP endpoint (`/mcp`) so an agent can use a project's memories and shared sources without a local daemon,
+- a web console (`/`) where people sign up, create projects, invite teammates and manage their API keys,
+- a platform admin page (`/admin`) for super admins: users and projects as metadata, bans, project deletion, an audit log,
+- the JSON API behind it: better-auth under `/api/auth/*`, project data under `/api/projects/*`, invitations under `/api/invitations/*` and the super admin API under `/api/admin/*`.
+
+Work is split into projects. Anyone can sign up with email and password and create projects; people join other projects through invite links, with a role, and each person creates their own API keys per project.
+
+## Layout
+
+The app follows Hono's [Cloudflare Workers + Vite](https://hono.dev/docs/getting-started/cloudflare-workers-vite) setup: `@cloudflare/vite-plugin` runs the Worker in workerd during `vite` dev and builds it with `vite build`; `vite-ssr-components` wires the client bundle and stylesheet into the server-rendered page. The console is styled with Tailwind CSS v4 (`@tailwindcss/vite`) and shadcn/ui; `CLAUDE.md` has the styling rules.
+
+The Worker code and the browser code live in separate trees with their own TypeScript settings: `tsconfig.json` covers `src/worker`, the tests and the scripts with Hono JSX; `src/client/tsconfig.json` covers the console with React JSX and DOM types. `bun run check` type-checks both. Imports use aliases instead of `../`: `@/` is `src/client/` and `@worker/` is `src/worker/` (tests also use `@scripts/`). Worker, test and script code never imports `@/`, and the console never imports server code; `test/imports.test.ts` enforces both rules (see CLAUDE.md, Imports).
+
+```text
+src/
+  worker/                    runs in the Worker (wrangler.jsonc "main": src/worker/index.tsx)
+    index.tsx                Hono app: error handling, mounts every route group
+    renderer.tsx             HTML shell for the console (Hono JSX + vite-ssr-components)
+    env.ts                   bindings, vars and secrets
+    routes/                  one module per route group
+      sync.ts                /v1/sync/* (push, pull, search)
+      mcp.ts                 /mcp
+      auth.ts                /api/auth/* (better-auth) and /api/signup-policy
+      invitations.ts         /api/invitations/*
+      projects.ts            /api/projects/* (console data, keys, invitations list)
+      admin.ts               /api/admin/* and the super admin gate
+      pages.tsx              the HTML shell for every console path
+    auth/                    better-auth instance, password hashing, API key lookup
+    db/                      D1 types and queries
+    lib/                     route helpers (errors, session, Origin check), SSRF-guarded fetch, MCP server
+  client/                    runs in the browser (React)
+    main.tsx                 entry: session provider and router
+    routes.ts                the route table: URL pattern, page, access rule, layout, breadcrumb title and parent
+    pages/                   one directory per console route
+      home/                  /  (opens the last project or the project list)
+      sign-in/  sign-up/     /sign-in, /sign-up
+      invite/                /invite/:id
+      projects/              /projects (list and create)
+      project/memories/      /projects/:slug/memories
+      project/sources/       /projects/:slug/sources and /projects/:slug/sources/:sourceId
+      project/members/       /projects/:slug/members
+      project/invitations/   /projects/:slug/invitations
+      project/keys/          /projects/:slug/keys
+      admin/users/  admin/projects/  admin/audit/    /admin/* (super admins only)
+      not-found/             any other console URL
+    components/              pieces used by several pages: project and admin layouts, links, confirmations, status messages
+      app-shell/             the signed-in frame (shadcn sidebar-07): project switcher, page links, account menu, breadcrumb
+      ui/                    shadcn/ui components, edited for the console (see CLAUDE.md, Styling)
+    hooks/                   use-mobile (the sidebar's mobile breakpoint)
+    lib/                     API client, router, session, formatting, cn()
+    styles/index.css         Tailwind CSS v4 and the theme tokens, light and dark
+```
+
+The console uses real URLs: links push history entries, back and forward work, and every path in `src/client/routes.ts` can be opened directly or reloaded because `src/worker/routes/pages.tsx` serves the same HTML shell for it. Navigation is a few lines on top of the History API (`src/client/lib/router.ts`); there is no router dependency. Paths outside the console still get the JSON 404, and `/admin` and `/admin/*` answer that same 404 to anyone who is not a super admin. Inside the console, an unknown path shows a "Page not found" page. Signed-in pages render inside the app shell: a sidebar that collapses to icons (Ctrl+B or Cmd+B) and becomes a sheet on narrow screens, and a header with the breadcrumb. Sign-in, sign-up and the invite page render without it.
+
+| Path | What it is |
+|---|---|
+| `migrations/` | D1 schema. `0003_auth.sql` and `0005_admin_plugin.sql` are generated by the better-auth CLI. |
+| `scripts/keys.ts` | Emergency key tools, the legacy-project claim, and granting or revoking super admin. |
+| `scripts/auth-schema.ts` | Config the better-auth CLI loads to generate auth migrations. |
+
+## Commands
+
+```sh
+bun run dev                 # vite dev server with the Worker in workerd and the console, http://localhost:5173
+bun run build               # vite build: dist/client (console assets) and dist/sieve_cloud (Worker + generated wrangler.json)
+bun run deploy              # vite build && wrangler deploy
+bun run cf-typegen          # wrangler types for the bindings, if you want generated types
+bun run db:migrate          # apply migrations/ to the remote D1 database
+bun run db:migrate:local    # apply them to the local database used by dev
+bun run keys ...            # see "API keys"
+bun run test                # bun test
+bun run check               # type-check worker and client, bun test, vite build
+```
+
+## Secrets and settings
+
+| Name | Kind | What it does |
+|---|---|---|
+| `BETTER_AUTH_SECRET` | secret | Signs session cookies. At least 32 random characters: `openssl rand -base64 32`. |
+| `BETTER_AUTH_URL` | var in `wrangler.jsonc` | The Worker's public URL. Cookies and the origin check depend on it, so set it before deploying. |
+| `TRUSTED_ORIGINS` | optional var | Extra comma-separated origins allowed to call the console and auth API. |
+| `ALLOW_SIGNUP` | var, default `"true"` | `"false"` makes sign-up invite-only: only someone holding a live invite link can create an account. |
+
+Locally, copy `.dev.vars.example` to `.dev.vars` (it is gitignored) and fill in the secret. `BETTER_AUTH_URL` there must match the dev server URL, for example `http://localhost:5173`.
+
+## Deploy
+
+```sh
+cd apps/cloud
+bunx wrangler login
+bunx wrangler d1 create sieve                 # copy the printed database_id into wrangler.jsonc
+# set BETTER_AUTH_URL in wrangler.jsonc to https://sieve-cloud.<account>.workers.dev
+bunx wrangler secret put BETTER_AUTH_SECRET    # paste the output of: openssl rand -base64 32
+bun run db:migrate
+bun run deploy
+```
+
+Then open the Worker URL, sign up and create a project. To give yourself the platform admin page, sign up first, then run `bun run keys superadmin grant <your email>` (see "Platform super admin"). On each machine running a local `sieve-mcp`, with a key from the console:
+
+```sh
+SIEVE_CLOUD_URL=https://sieve-cloud.<account>.workers.dev
+SIEVE_PROJECT_ID=<project id>
+SIEVE_API_KEY=sk_sieve_...
+```
+
+## Local development
+
+```sh
+cp .dev.vars.example .dev.vars    # then set BETTER_AUTH_SECRET
+bun run db:migrate:local
+bun run dev
+```
+
+Point `SIEVE_CLOUD_URL` at the dev server URL to test with a real `sieve-mcp`.
+
+## Accounts
+
+Sign-in is email and password only, through [better-auth](https://www.better-auth.com/docs) mounted at `/api/auth/*`. Session cookies are httpOnly, Secure and SameSite=Lax. Requests that change something must come from `BETTER_AUTH_URL` or `TRUSTED_ORIGINS` (better-auth checks its own routes; the Worker checks the Origin header on `/api/projects/*`).
+
+There is no email service, so:
+
+- email addresses are not verified,
+- there is no password reset by email. If someone loses their password, they sign up again with another address and a project admin invites the new account (and removes the old one). To reuse the same address, someone with Cloudflare access deletes the old account first (its sessions and memberships go with it):
+
+  ```sh
+  bunx wrangler d1 execute sieve --remote --command "DELETE FROM \"user\" WHERE email = 'person@example.com'"
+  ```
+
+Sign-up is open to anyone by default, and every user can create projects and owns the ones they create. With `ALLOW_SIGNUP="false"` a better-auth database hook refuses sign-up unless the request carries a pending, unexpired invite link (any email address can use it; see "Invitations").
+
+Because anyone can sign up and no address is verified, anyone can register any email address. Two rules follow from that, and both are enforced on the server:
+
+- nothing is granted because of an email address: super admin comes only from the CLI (see "Platform super admin"),
+- an invite link is the credential, not the email it was made out to (see "Invitations").
+
+Sign-in and the other auth endpoints are rate limited by better-auth with its counters in D1 (the `rateLimit` table), so every Worker isolate shares them. The client address comes from `CF-Connecting-IP`.
+
+### Password hashing
+
+better-auth hashes with scrypt in JavaScript by default. This Worker uses PBKDF2-SHA256 through Web Crypto with 50,000 iterations and a 16-byte random salt. Measured on workerd (`wrangler dev`, local D1, median of 15 requests):
+
+| | Sign-up | Sign-in | Session check (no hashing) |
+|---|---|---|---|
+| scrypt (better-auth default) | 85.6 ms | 84.7 ms | 9.4 ms |
+| PBKDF2-SHA256, 100,000 iterations | 27.0 ms | 21.9 ms | 9.5 ms |
+| PBKDF2-SHA256, 50,000 iterations (this Worker) | 16.8 ms | 15.1 ms | 7.8 ms |
+
+These are wall times on a laptop, so they include local D1 I/O; the hashing share is the difference to the session check. In process CPU time under Bun, one hash or verify takes about 67 ms with scrypt, 10.5 ms with PBKDF2 at 100,000 iterations and 5.3 ms at 50,000. The Workers free plan allows 10 ms of CPU per request: scrypt fails there, 100,000 iterations sits at the limit, and 50,000 leaves room for the rest of the request.
+
+Security note: 50,000 iterations is below OWASP's current guidance for PBKDF2-SHA256 (600,000), so a stolen database is cheaper to brute-force than with a stronger setting. It was chosen to fit the free plan's CPU limit. Each stored hash records its own iteration count, so raising the count later (Cloudflare's Web Crypto accepts at most 100,000) breaks no existing password; older hashes keep their count until the user's password is set again, because better-auth has no rehash-on-login hook.
+
+## Projects and roles
+
+A project is a better-auth organization. Its slug is the project id that `SIEVE_PROJECT_ID` and the sync protocol's `project_id` refer to. Data rows (`events`, `memories`, shared sources, keys) are keyed by the organization's id, which never changes, so renaming the slug rewrites nothing. The sync API accepts either the slug or the id as `project_id`.
+
+| | Owner | Admin | Member |
+|---|---|---|---|
+| Read and write project data (sync, `/mcp`, console) | yes | yes | yes |
+| Create and revoke their own API keys | yes | yes | yes |
+| See and revoke every key in the project, legacy keys included | yes | yes | no |
+| Create and revoke invite links | yes | yes | no |
+| Remove members, change roles of members and admins | yes | yes | no |
+| Change an owner's role, remove an owner, make someone owner | yes | no | no |
+| Delete the project (its data and keys go with it) | yes | no | no |
+
+These are the organization plugin's default roles, enforced by better-auth for membership actions and by the Worker for keys and data. Every `/api/projects/:project/*` route checks the session, the membership and, where needed, the role, and every query is limited to that project. A project's last owner cannot leave or be removed.
+
+## Invitations
+
+An owner or admin enters the invitee's email and role in the console (Invitations tab) and gets a link, `/invite/<id>`, to send by hand. Nothing is emailed. A link:
+
+- expires after 48 hours,
+- works once,
+- can be accepted by whoever opens it while signed in (or signs up from it), whatever their email address,
+- stops working when it is revoked from the console.
+
+The email entered when creating the link is a label. With open sign-up, checking it would not prove anything (anyone could register that address first and accept), so the link itself is the secret: share it only with the person it is for. Link ids are 32 random characters from a 62-symbol alphabet drawn with `crypto.getRandomValues` (about 190 bits), so they cannot be guessed.
+
+The Invitations tab lists pending links (revocable) and, for every accepted link, "invited as <label>, joined as <actual email>", with a Remove button while that person is still a member. Accepting goes through the Worker's `/api/invitations/<id>/accept`; better-auth's own invitation routes that trust the email (accept, reject, get, list, list for a user, and get-full-organization, which includes invitation ids) are closed and answer 404.
+
+## API keys
+
+Each member creates their own keys in the console (API keys tab). A key belongs to one user and one project. The plaintext (`sk_sieve_...`) is shown once; D1 stores only its SHA-256 hash, with a label, the creation time and when it was last used.
+
+Every sync and `/mcp` request looks the key up in one query that also requires the key's user to still be a member of the project and not banned. Removing a member, a member leaving, or a super admin banning the user makes their keys fail with 401 on the next request; unbanning makes them work again.
+
+Keys live in the Worker's own `api_keys` table rather than better-auth's API key plugin. The plugin ships as a separate package, uses its own key format and hashing, and would need a second lookup for the membership check; the existing table already has the `sk_sieve_` format and SHA-256 hashes the local client uses, and one indexed join keeps a full push at 24 D1 queries.
+
+Who wrote what is recorded on the server from the key: `events.author_id`, `memories.updated_by` and `shared_sources.created_by`. The console shows the author's name. The sync wire format to local clients does not change.
+
+The CLI keeps two emergency tools; it does not create keys:
+
+```sh
+bun run keys list [--local]              # every key with its project, owner and last use
+bun run keys revoke <key_id> [--local]
+```
+
+## Platform super admin
+
+A super admin sees who uses this deployment and how much, and can stop abuse, without reading anyone's project content.
+
+Granting and revoking happens only through the CLI, which runs `wrangler d1 execute` and so needs Cloudflare credentials for the account:
+
+```sh
+bun run keys superadmin grant <email> [--local]
+bun run keys superadmin revoke <email> [--local]
+bun run keys superadmin list [--local]
+```
+
+The person must have signed up first. The role is stored as `superadmin` in the `role` column that better-auth's admin plugin adds to `user`; that name cannot be confused with the project role `admin`. No HTTP route can set it: the admin plugin's own routes (`/api/auth/admin/*`, which include impersonation, role and password changes) answer 404, the plugin marks `role` as not writable by users, and the `superadmin` role is defined with only the permissions to list and ban users and list and revoke sessions. Grants and revokes are written to the audit log as actions by the CLI.
+
+The page `/admin` and the API under `/api/admin/*` answer exactly like an unknown URL (404, `{"error":"not found"}`) for anyone who is not a super admin, signed in or not.
+
+| Section | Shows | Actions |
+|---|---|---|
+| Users | Name, email, sign-up date, last seen (latest session or key use), banned and reason, projects owned and joined | Ban with a reason (signs them out everywhere, blocks sign-in, stops their API keys), unban, sign out everywhere |
+| Projects | Name, project id, owners, member count, counts of memories, shared sources, chunks, active keys and sync events, last activity | Delete the project after typing its id (data, keys, members and invitations go with it) |
+| Audit log | Every super admin action and CLI grant or revoke: who, what, on which user or project, the reason, when | |
+
+The admin API never returns memory or chunk text, event payloads, key labels or key hashes; a test walks every admin response and checks that none of them appear. A super admin is otherwise a normal user: they reach a project's data only as a member of it, and their API keys work only for their own projects. Super admins cannot ban themselves or another super admin (revoke the role with the CLI first).
+
+## Upgrading from per-project keys (migration 0004)
+
+Before accounts, keys were created per project with the CLI. Migration `0004_teams.sql` turns every project id found in the data into an organization whose id and slug are that old id, with no members. Old keys keep working as "legacy keys" (no user) until an owner or admin revokes them in the console, which lists them.
+
+To take over a migrated project, the person signs up first, then someone with Cloudflare access runs:
+
+```sh
+bun run keys claim <project_id> <email> [--local]
+```
+
+This makes that user owner, and only works while the project has no members, so it cannot be used to take over a project that already has an owner. Writes from legacy keys show "by a legacy key" in the console.
+
+## Migrations
+
+| File | What it adds |
+|---|---|
+| `0001_init.sql` | `api_keys`, the `events` log, `memories` with a Porter FTS5 index. |
+| `0002_shared_chunks.sql` | `shared_sources` and `shared_chunks`, two FTS5 indexes over the chunks (Porter and trigram, like the local index), and a backfill from existing `chunks` events. When the same source was pushed more than once, the first event wins. |
+| `0003_auth.sql` | better-auth tables: `user`, `session`, `account`, `verification`, `organization`, `member`, `invitation`, `rateLimit`. |
+| `0004_teams.sql` | Key owner and last use, author columns, and organizations for legacy project ids. |
+| `0005_admin_plugin.sql` | Admin plugin fields: `user.role`, `banned`, `banReason`, `banExpires`, `session.impersonatedBy` (generated). |
+| `0006_platform_admin.sql` | Who accepted each invitation and when, and the `admin_audit` table. |
+
+The better-auth migrations are generated, not hand-written. `scripts/auth-schema.ts` applies the existing migrations to an in-memory database first, so after changing better-auth plugins or options the CLI writes only what is missing:
+
+```sh
+bunx --bun auth@1.7.30 generate --config scripts/auth-schema.ts --output migrations/000N_auth_update.sql
+```
+
+Runtime schema validation is off (it would cost about 30 D1 queries per request); a test runs better-auth's migration check against the committed migrations instead.
+
+## Sync API
+
+All `/v1/*` routes need `Authorization: Bearer sk_sieve_...`. Request and response shapes are defined in `packages/core/src/protocol.ts`.
+
+| Route | What it does |
+|---|---|
+| `GET /health` | Public liveness check. |
+| `POST /v1/sync/push` | Up to 20 events per call. Validates every payload, stores events idempotently by `(project, event id)`, and updates the memory table only if the incoming `updated_at` is newer. A `chunks` event also lands in the shared chunk tables, once per `(project, source_id)`. Any invalid event rejects the whole batch (400); a payload over 1.5 MB gets 413. |
+| `GET /v1/sync/pull?since=<cursor>` | Up to 100 events (and at most about 8 MB) after the cursor, with `has_more` for paging. |
+| `POST /v1/sync/search` | FTS5 (Porter) search over the project's current memories, with a `LIKE` substring fallback. |
+
+The project always comes from the API key. A `project_id` in the request is optional and only checked: a mismatch returns 403, so one key can never read or write another project. Errors are always `{ "error": "..." }`.
+
+## Remote MCP
+
+`POST /mcp` speaks MCP over Streamable HTTP, statelessly: each request gets a fresh server bound to the key's project and user, so what the agent writes is attributed to the key's owner. Clients on the 2026-07-28 protocol get JSON responses; 2025-era clients are served by the SDK's stateless fallback, which answers with a single SSE event. `GET` and `DELETE /mcp` return 405, and a missing or bad key returns 401.
+
+DNS-rebinding protection: the SDK's `createMcpHandler` checks neither `Host` nor `Origin`, so `/mcp` runs the SDK's `validateHostHeader` and `validateOriginHeader` before the key is looked up (`src/worker/routes/mcp.ts`). Allowed hostnames are the one in `BETTER_AUTH_URL` and every origin in `TRUSTED_ORIGINS`, plus `localhost`, `127.0.0.1` and `[::1]` when `BETTER_AUTH_URL` itself is local. Anything else gets a JSON-RPC 403. Requests without an `Origin` header (Claude Code, Cursor, Gemini CLI) pass the origin check. If the Worker answers on more than one hostname (for example both `*.workers.dev` and a custom domain), list the extra ones in `TRUSTED_ORIGINS`.
+
+Tools, with the same names and output style as the local server so agent instructions carry over:
+
+| Tool | What it does |
+|---|---|
+| `sieve_remember { key, content, tags? }` | Saves a memory. It goes through the push path, so local daemons pull it on their next sync. |
+| `sieve_recall { query?, limit=10 }` | Full-text search over memories, or the most recent ones without a query. Output capped at 2 KB. |
+| `sieve_search { queries, source_id?, limit=5 }` | Porter and trigram search over shared chunks plus memory search, fused by RRF, 800-byte snippets. At most 10 queries per call, to stay under D1's 50 queries per request. |
+| `sieve_index { url? \| text?, label? }` | Fetches a URL (or takes text), converts HTML to Markdown, chunks it, stores it as a shared source and appends a `chunks` event so local daemons get it too. Replies with source id, chunk count and bytes. |
+| `sieve_stats {}` | Counts of memories, shared sources, chunks and events for the project. |
+
+`sieve_execute`, `sieve_batch` and `sieve_discover` exist only in the local server: a Worker cannot run shell commands or read your files.
+
+URL fetches only allow `http` and `https`, reject IP-literal hosts in private, loopback, link-local or CGNAT ranges, resolve hostnames through DNS-over-HTTPS (A and AAAA) and reject the URL if any answer is private, follow at most 5 redirects with every hop checked again, and stop after 15 seconds or 10 MB.
+
+### Client configuration
+
+Create a key in the console (API keys tab) and export it as `SIEVE_API_KEY` in the shell that starts the client.
+
+Claude Code (`.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "sieve": {
+      "type": "http",
+      "url": "https://sieve-cloud.<account>.workers.dev/mcp",
+      "headers": { "Authorization": "Bearer ${SIEVE_API_KEY}" }
+    }
+  }
+}
+```
+
+Cursor (`.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "sieve": {
+      "url": "https://sieve-cloud.<account>.workers.dev/mcp",
+      "headers": { "Authorization": "Bearer ${env:SIEVE_API_KEY}" }
+    }
+  }
+}
+```
+
+Gemini CLI (`.gemini/settings.json`):
+
+```json
+{
+  "mcpServers": {
+    "sieve": {
+      "httpUrl": "https://sieve-cloud.<account>.workers.dev/mcp",
+      "headers": { "Authorization": "Bearer $SIEVE_API_KEY" }
+    }
+  }
+}
+```
+
+## Console
+
+The console at `/` covers sign-in and sign-up, invite links (`/invite/<id>`), a project switcher, creating projects, and per project: memories with search, shared sources and their chunks, members, invitations and API keys. Super admins also get a "Platform admin" link to `/admin`. Removing a member, revoking a key or an invitation, leaving a project, banning a user and deleting a project ask for confirmation inline first.
+
+Its JSON endpoints, besides better-auth's own (`/api/auth/*`, including the organization routes for creating projects, members and creating or revoking invitations):
+
+| Route | Who | Returns |
+|---|---|---|
+| `GET /api/signup-policy` | anyone | `open` or `invite-only`. |
+| `GET /api/projects` | signed in | The user (with a `superadmin` flag) and the projects they belong to, with their role. |
+| `GET /api/invitations/:id` | signed in | The project, role, invited email label and inviter behind a link, and whether it can still be used. |
+| `POST /api/invitations/:id/accept` | signed in | Joins the project once: 409 if already a member, 410 if used, revoked or expired. |
+| `GET /api/projects/:project/invitations` | owner, admin | Pending links and who joined through each accepted one. |
+| `GET /api/projects/:project/stats` | member | Counts of memories, sources, chunks and events. |
+| `GET /api/projects/:project/memories?q=&limit=` | member | Recent memories or matches for `q`, with the author's name. |
+| `GET /api/projects/:project/sources` | member | The 200 newest shared sources, with who shared them. |
+| `GET /api/projects/:project/sources/:id` | member | One source and its chunks. |
+| `GET /api/projects/:project/keys` | member | Their own keys; owners and admins get every key, legacy keys included. |
+| `POST /api/projects/:project/keys` | member | Creates a key for the caller and returns the plaintext once. |
+| `DELETE /api/projects/:project/keys/:id` | member | Revokes their own key; owners and admins can revoke any key in the project. |
+| `GET /api/admin/users`, `/projects`, `/audit` | super admin | Metadata lists (see "Platform super admin"). |
+| `POST /api/admin/users/:id/ban`, `/unban`, `/revoke-sessions` | super admin | Ban (with `reason`), unban, end all sessions. |
+| `DELETE /api/admin/projects/:id` | super admin | Deletes a project; the body's `confirm` must equal its project id. |
+
+Non-members get 404 for a project, so project ids are not confirmed to outsiders.
+
+Design status: there is no `DESIGN.md`, so the console is a **draft without direction** with dials ENERGY 1 / RHYTHM 1 / MOTION 1. It uses the system font stack, one green accent for the primary action, links, the current section and focus, red only for destructive actions, and follows the OS light or dark setting. Text colors meet WCAG AA in both themes. No branding, logo or marketing copy was invented.
+
+## Tests
+
+`bun test` runs the Hono app's `fetch` against an in-memory SQLite database with the real migrations applied. `test/d1.ts` mirrors the parts of the D1 API that the Worker and better-auth's D1 dialect use, and `test/helpers.ts` mints keys the way the console does (sign up, create a project, create a key).
+
+| File | Covers |
+|---|---|
+| `test/worker.test.ts` | Sync API: auth, project isolation, push, pull paging, search. |
+| `test/contract.test.ts` | Starts the Worker on a local port and syncs two `sieve-mcp` instances through it. |
+| `test/mcp.test.ts` | `/mcp` through the MCP SDK client: tool list, remember and recall, index and search, stats, project isolation, a 2025-era JSON-RPC client, 401 and 405. |
+| `test/shared.test.ts` | Shared tables filled and deduped by push, the D1 query budget for a full push, the 0002 backfill. |
+| `test/fetch.test.ts` | SSRF guard: private IP literals, hostnames resolving to private IPs (stubbed DNS), schemes, redirect hops. |
+| `test/admin.test.ts` | Super admin: CLI grant, list and revoke; 404 for everyone else on every admin route; no self-promotion over HTTP and no impersonation; no project content for super admins outside their own projects; ban signs out, refuses sign-in and stops keys, unban restores them; sessions revoked; audit entries; typed-id project deletion; no admin response contains memory or chunk text, payloads, key labels, plaintext keys or hashes. |
+| `test/teams.test.ts` | Sign-up policy (open by default, invite-only with `ALLOW_SIGNUP="false"`), password storage, rate limiting, invitations (another email holding the link joins, label shown, reused, expired, revoked, unknown, already a member, closed better-auth routes), the role matrix for every console route and membership action, origin checks, project deletion, keys (plaintext once, hash only, revocation, removal, leaving), attribution, legacy migration, claim and legacy keys, schema parity with better-auth. |
+
+## Limits and open ends
+
+- No password reset and no email verification (no email service). Anyone can register any address, so invite links and the CLI are the only things that grant access. Recovery is a new account and a new invite, plus deleting the old account by hand if the same email should be reused.
+- Passwords use PBKDF2-SHA256 at 50,000 iterations, below OWASP guidance, to fit the free plan's 10 ms CPU limit (see "Password hashing").
+- An invite link works for whoever holds it until it is used, revoked or expires (48 hours). A leaked link lets the wrong person join once; owners see who joined through which link and can remove them.
+- Bans set from the console never expire. A ban with an expiry set some other way still blocks API keys after it lapses, until someone unbans the user.
+- D1's free plan allows 50 queries per request. A push of 20 events costs 24 (key lookup, a throttled last-used update, one events insert, one statement per event, one shared-sources insert).
+- No deletes for memories or shared sources: forgetting is not part of the protocol yet, and the event log grows without compaction. Deleting a whole project does delete its data.
+- Shared-chunk FTS matches across all projects before filtering by project; fine at small scale, worth partitioning if one project grows large.
+- `sieve_index` URL fetches: the DNS-over-HTTPS check and the Worker's own `fetch` resolve separately, and Workers cannot pin the checked address, so a host that changes its DNS answer between the two (DNS rebinding) is not fully covered. The impact is small because outbound fetches from Workers cannot reach private or loopback addresses anyway. The local server closes this gap by checking inside the socket's DNS lookup.
+- The Worker build is minified with source maps (`environments.sieve_cloud.build` in `vite.config.ts`; Vite leaves Worker builds unminified by default) and `upload_source_maps` sends the maps to Cloudflare so stack traces stay readable. The whole Worker is about 1.18 MB (306 KB gzipped), mostly better-auth, kysely, the MCP SDK and zod; the free-plan limit is 3 MB compressed. better-auth lazy-loads adapters for Bun SQLite, Node SQLite and an in-memory store, which a D1-only Worker never uses; a small Vite plugin in `vite.config.ts` replaces them with a stub that throws if reached.

@@ -1,0 +1,47 @@
+#!/usr/bin/env bun
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { resolve } from "node:path";
+import { runDaemon } from "./daemon/daemon";
+import { controlDaemon, runProxy } from "./daemon/proxy";
+import { openProject } from "./project";
+import { forwardedEnv } from "./sandbox/runner";
+import { ROOT } from "./sdk/workspace";
+import { createSieveServer } from "./server";
+
+const USAGE = `usage:
+  sieve-mcp                     stdio MCP server (through the shared daemon)
+  sieve-mcp setup [flags]       connect Claude Code, Cursor and Gemini CLI to sieve (interactive)
+  sieve-mcp doctor [flags]      check that everything is wired up correctly
+  sieve-mcp daemon              run the daemon in the foreground
+  sieve-mcp daemon status|stop
+  sieve-mcp setup-hooks [dir]   only the Claude Code hook and CLAUDE.md rules, no prompts`;
+
+const [command, ...rest] = Bun.argv.slice(2);
+
+try {
+  if (command === "setup") {
+    await (await import("./setup/setup")).runSetup(rest);
+  } else if (command === "doctor") {
+    await (await import("./setup/doctor")).runDoctor(rest);
+  } else if (command === "daemon" && !rest[0]) {
+    await runDaemon();
+  } else if (command === "daemon" && (rest[0] === "status" || rest[0] === "stop")) {
+    await controlDaemon(rest[0]);
+  } else if (command === "setup-hooks") {
+    const { installHooks } = await import("../scripts/install-hooks");
+    const { settingsPath, rulesPath } = await installHooks(resolve(rest[0] ?? process.cwd()));
+    console.log(`sieve hook installed in ${settingsPath}\nsieve rules written to ${rulesPath}`);
+  } else if (command === "help" || command === "--help" || command === "-h") {
+    console.log(USAGE);
+  } else if (command) {
+    console.error(USAGE);
+    process.exit(1);
+  } else if (process.env.SIEVE_NO_DAEMON === "1") {
+    await createSieveServer(openProject(ROOT, forwardedEnv())).connect(new StdioServerTransport());
+  } else {
+    await runProxy(ROOT);
+  }
+} catch (e) {
+  console.error(`sieve: ${e instanceof Error ? e.message : String(e)}`);
+  process.exit(1);
+}

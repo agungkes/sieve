@@ -1,0 +1,101 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS sources (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  chunk_count INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chunks (
+  id INTEGER PRIMARY KEY,
+  source_id TEXT NOT NULL REFERENCES sources(id),
+  ord INTEGER NOT NULL,
+  heading TEXT NOT NULL,
+  content TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chunks_source ON chunks(source_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_porter USING fts5(
+  heading, content, content='chunks', content_rowid='id', tokenize='porter unicode61'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_trigram USING fts5(
+  heading, content, content='chunks', content_rowid='id', tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
+  INSERT INTO chunks_porter(rowid, heading, content) VALUES (new.id, new.heading, new.content);
+  INSERT INTO chunks_trigram(rowid, heading, content) VALUES (new.id, new.heading, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
+  INSERT INTO chunks_porter(chunks_porter, rowid, heading, content) VALUES ('delete', old.id, old.heading, old.content);
+  INSERT INTO chunks_trigram(chunks_trigram, rowid, heading, content) VALUES ('delete', old.id, old.heading, old.content);
+END;
+CREATE TABLE IF NOT EXISTS metrics (
+  key TEXT PRIMARY KEY,
+  value INTEGER NOT NULL DEFAULT 0
+);
+-- A memory's id doubles as its sources.id, so its text lives in the same FTS tables as indexed output.
+CREATE TABLE IF NOT EXISTS memories (
+  id TEXT PRIMARY KEY,
+  key TEXT UNIQUE NOT NULL,
+  content TEXT NOT NULL,
+  tags TEXT NOT NULL DEFAULT '[]',
+  scope TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memories_updated ON memories(updated_at);
+CREATE TABLE IF NOT EXISTS sync_outbox (
+  id TEXT PRIMARY KEY,
+  entity_type TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sync_outbox_status ON sync_outbox(status, created_at);
+CREATE TABLE IF NOT EXISTS sync_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;
+
+export function openDb(path: string): Database {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const db = new Database(path, { create: true, strict: true });
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA busy_timeout = 5000;");
+  db.exec(SCHEMA);
+  return db;
+}
+
+/** `raw` is what a tool produced, `sent` is what actually went back to the model. */
+export function recordSavings(db: Database, raw: number, sent: number): void {
+  const up = db.prepare(
+    "INSERT INTO metrics (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = value + excluded.value",
+  );
+  db.transaction(() => {
+    up.run("raw_bytes_intercepted", raw);
+    up.run("bytes_sent_to_context", sent);
+  })();
+}
+
+export interface Stats {
+  raw: number;
+  sent: number;
+  sources: number;
+  chunks: number;
+}
+
+export function getStats(db: Database): Stats {
+  const metric = (key: string) =>
+    db.query<{ value: number }, [string]>("SELECT value FROM metrics WHERE key = ?").get(key)?.value ?? 0;
+  const count = (table: string) => db.query<{ n: number }, []>(`SELECT count(*) AS n FROM ${table}`).get()?.n ?? 0;
+  return {
+    raw: metric("raw_bytes_intercepted"),
+    sent: metric("bytes_sent_to_context"),
+    sources: count("sources"),
+    chunks: count("chunks"),
+  };
+}

@@ -1,0 +1,68 @@
+import { useCallback, useEffect, useState } from "react";
+
+export type Role = "owner" | "admin" | "member";
+export type User = { id: string; name: string; email: string; role?: string | null; superadmin?: boolean };
+export type Project = { id: string; slug: string; name: string; role: string };
+export type Stats = { project_id: string; name: string; role: string; memories: number; sources: number; chunks: number; events: number };
+export type Memory = { key: string; content: string; tags: string[]; updated_at: number; author: string | null };
+export type Source = { source_id: string; label: string; kind: string | null; chunk_count: number; bytes: number; created_at: number; author: string | null };
+export type Chunk = { ord: number; heading: string; content: string };
+export type Key = { id: string; label: string; created_at: number; last_used_at: number | null; user_id: string | null; user_name: string | null; user_email: string | null };
+export type Member = { id: string; role: string; userId: string; user: { name: string; email: string } };
+export type Invitation = { id: string; email: string; role: string; status: string; expiresAt: string };
+export type JoinedInvitation = Invitation & { accepted_at: number; joined_name: string | null; joined_email: string | null; member_id: string | null };
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** JSON call to our API or better-auth's; both answer errors as `{ error }` or `{ message }`. */
+export async function request<T>(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: init.method ?? "GET",
+      headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...init.headers },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  } catch {
+    throw new ApiError(0, "The server could not be reached. Check your connection and try again.");
+  }
+  const body = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
+  if (!res.ok) throw new ApiError(res.status, body?.error ?? body?.message ?? `The server answered HTTP ${res.status}.`);
+  return body as T;
+}
+
+export type Policy = "open" | "invite-only";
+
+export const auth = (path: string, body?: unknown, headers?: Record<string, string>) =>
+  request<any>(`/api/auth${path}`, body === undefined ? {} : { method: "POST", body, headers });
+
+export type Load<T> = { status: "loading" } | { status: "error"; error: ApiError } | { status: "ok"; data: T };
+
+/** Fetches `path` whenever it or `version` changes. A 401 means the session ended, so control goes back to sign-in. */
+export function useApi<T>(path: string, onSignedOut: () => void, version: unknown = 0): [Load<T>, () => void] {
+  const [state, setState] = useState<Load<T>>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setState({ status: "loading" });
+    request<T>(path).then(
+      (data) => live && setState({ status: "ok", data }),
+      (error: ApiError) => {
+        if (!live) return;
+        if (error.status === 401) onSignedOut();
+        else setState({ status: "error", error });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [path, attempt, version, onSignedOut]);
+  return [state, useCallback(() => setAttempt((n) => n + 1), [])];
+}
