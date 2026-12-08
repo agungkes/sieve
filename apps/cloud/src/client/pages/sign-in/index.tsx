@@ -1,5 +1,5 @@
 import { AuthForm } from "@/components/auth-form";
-import { Page } from "@/components/page";
+import { AuthLayout } from "@/components/auth-layout";
 import { Alert } from "@/components/ui/alert";
 import { navigate } from "@/lib/router";
 import { useSession } from "@/lib/session";
@@ -13,11 +13,9 @@ export const nextPath = () => {
 export default function SignInPage() {
   const { notice, reload } = useSession();
   return (
-    <Page narrow>
-      <h1>sieve cloud</h1>
-      <p>Memories, shared sources, members and API keys for your sieve projects.</p>
+    <AuthLayout title="Sign in" description="Memories, shared sources, members and API keys for your sieve projects.">
       {notice && (
-        <Alert role="status" className="mt-4">
+        <Alert role="status">
           {notice}
         </Alert>
       )}
@@ -28,6 +26,6 @@ export default function SignInPage() {
           reload();
         }}
       />
-    </Page>
+    </AuthLayout>
   );
 }
