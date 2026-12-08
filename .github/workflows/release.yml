@@ -1,12 +1,14 @@
 name: release
 
-# Push a tag such as v0.1.0 after bumping both package versions; needs the NPM_TOKEN repository secret.
+# Push a tag such as v0.1.1 after bumping both package versions. Publishes through npm trusted publishing (OIDC):
+# each package lists this repo and release.yml as its trusted publisher on npmjs.com, so no token is stored.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   publish:
@@ -29,12 +31,15 @@ jobs:
             v=$(bun -e "console.log(require('./$p/package.json').version)")
             [ "$v" = "$tag" ] || { echo "$p is $v, tag is $tag"; exit 1; }
           done
-      # Core first: @agungkes/sieve depends on the exact core version.
-      - run: bun publish --access public
+      # bun pm pack swaps workspace:* for the exact version; npm publishes the tarball because bun publish has no OIDC.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm install -g npm@latest
+      - run: bun pm pack --destination ../../npm-dist
         working-directory: packages/core
-        env:
-          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - run: bun publish --access public
+      - run: bun pm pack --destination ../../npm-dist
         working-directory: packages/mcp
-        env:
-          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Core first: @agungkes/sieve depends on the exact core version.
+      - run: npm publish npm-dist/agungkes-sieve-core-*.tgz --access public
+      - run: npm publish npm-dist/agungkes-sieve-[0-9]*.tgz --access public
