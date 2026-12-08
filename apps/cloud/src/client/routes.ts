@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import AdminAuditPage from "@/pages/admin/audit";
 import AdminProjectsPage from "@/pages/admin/projects";
 import AdminUsersPage from "@/pages/admin/users";
+import DevicePage from "@/pages/device";
 import HomePage from "@/pages/home";
 import InvitePage from "@/pages/invite";
 import ProfilePage from "@/pages/profile";
@@ -43,6 +44,7 @@ export const routes: Route[] = [
   { path: "/sign-in", page: SignInPage, access: "guest" },
   { path: "/sign-up", page: SignUpPage, access: "guest" },
   { path: "/invite/:id", page: InvitePage, access: "any" },
+  { path: "/device", page: DevicePage, access: "any" },
   { path: "/profile", page: ProfilePage, access: "user", layout: "shell", title: "Profile" },
   { path: "/projects", page: ProjectsPage, access: "user", layout: "shell", title: "Projects" },
   { path: "/projects/:slug", redirect: ({ slug }) => project(slug!, "overview") },

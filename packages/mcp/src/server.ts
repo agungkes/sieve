@@ -390,7 +390,7 @@ export function createSieveServer(project: Project): McpServer {
     "sieve_remember",
     {
       description:
-        "Save or replace a durable note under `key`, found by sieve_recall and sieve_search. scope 'cloud' also syncs it (the default when SIEVE_CLOUD_URL is set).",
+        "Save or replace a durable note under `key`, found by sieve_recall and sieve_search. scope 'cloud' also syncs it (the default when cloud sync is set up).",
       inputSchema: z.object({
         key: z.string().min(1).max(200).describe("Stable identifier, e.g. 'deploy/staging-steps'. Reusing a key replaces it."),
         content: z.string().min(1).max(100_000),
@@ -403,7 +403,7 @@ export function createSieveServer(project: Project): McpServer {
       const memory = upsertMemory(db, { key: args.key, content: args.content, tags: args.tags ?? [], scope })!;
       if (scope === "local") return `Remembered "${memory.key}" (local only).`;
       sync.enqueue("memory", memoryEvent(memory));
-      const where = sync.isConfigured ? "queued for cloud sync" : "queued locally until SIEVE_CLOUD_URL is set";
+      const where = sync.isConfigured ? "queued for cloud sync" : "queued locally until cloud sync is set up (sieve login)";
       return `Remembered "${memory.key}" (cloud, ${where}).`;
     }),
   );

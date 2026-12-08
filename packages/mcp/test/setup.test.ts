@@ -171,3 +171,28 @@ describe("doctor", () => {
     expect(checks).toContainEqual(expect.objectContaining({ status: "fail", title: "no agent is configured to use sieve", fix: "sieve setup" }));
   });
 });
+
+describe("sieve login credentials", () => {
+  test("env wins, the stored key only goes to its own cloud, and login configs carry no secrets", async () => {
+    const { cloudAuth, removeCredentials, writeCredentials } = await import("../src/auth/credentials");
+    const { mcpEntry } = await import("../src/setup/targets");
+    writeCredentials({ cloud_url: "https://cloud.example", project_id: "p", project_name: "P", api_key: "sk_sieve_stored", key_id: "key_1", created_at: 1 });
+    try {
+      expect(cloudAuth({})).toEqual({ url: "https://cloud.example", key: "sk_sieve_stored" });
+      expect(cloudAuth({ SIEVE_API_KEY: "${SIEVE_API_KEY}" })).toEqual({ url: "https://cloud.example", key: "sk_sieve_stored" });
+      expect(cloudAuth({ SIEVE_API_KEY: "sk_sieve_env" }).key).toBe("sk_sieve_env");
+      expect(cloudAuth({ SIEVE_CLOUD_URL: "https://other.example" })).toEqual({ url: "https://other.example", key: undefined });
+
+      const local = mcpEntry("claude", { mode: "local", cloudUrl: "https://cloud.example", auth: "login" });
+      expect(local.env).toBeUndefined();
+      const remote = mcpEntry("claude", { mode: "remote", cloudUrl: "https://cloud.example", auth: "login" });
+      expect(remote).toMatchObject({ type: "http", url: "https://cloud.example/mcp" });
+      expect(String(remote.headersHelper)).toEndWith(" auth header");
+      expect(JSON.stringify(remote)).not.toContain("sk_sieve");
+      expect(mcpEntry("cursor", { mode: "remote", cloudUrl: "https://cloud.example", auth: "login" }).headers).toEqual({ Authorization: "Bearer ${env:SIEVE_API_KEY}" });
+    } finally {
+      removeCredentials();
+    }
+    expect(cloudAuth({})).toEqual({ url: undefined, key: undefined });
+  });
+});

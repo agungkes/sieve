@@ -47,8 +47,10 @@ export const session = createMiddleware<AppEnv>(async (c, next) => {
 });
 
 // SameSite=Lax already blocks most cross-site posts; the Origin check closes the rest for our own routes.
+// A bearer request without cookies (sieve login's session token) cannot be forged by a browser, so it needs no Origin.
 export const sameOrigin = createMiddleware<AppEnv>(async (c, next) => {
-  if (c.req.method !== "GET" && !trustedOrigins(c.env).includes(c.req.header("origin") ?? "")) {
+  const bearerOnly = /^Bearer\s/i.test(c.req.header("authorization") ?? "") && !c.req.header("cookie");
+  if (c.req.method !== "GET" && !bearerOnly && !trustedOrigins(c.env).includes(c.req.header("origin") ?? "")) {
     throw fail(403, "cross-origin request refused");
   }
   await next();

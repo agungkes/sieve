@@ -1,3 +1,4 @@
+import { cloudAuth } from "../auth/credentials";
 import * as p from "@clack/prompts";
 import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -176,11 +177,11 @@ async function entryChecks(agent: Agent, scope: Scope, entry: Json, file: string
       checks.push({ section, status: "warn", title: "Gemini entry uses `url` (SSE)", fix: "use `httpUrl` for Streamable HTTP; rerun sieve setup" });
     }
     const base = remoteUrl.replace(/\/+$/, "").replace(/\/mcp$/, "");
-    const probe = await probeRemote(base, process.env[KEY_VAR]);
+    const probe = await probeRemote(base, cloudAuth({ SIEVE_CLOUD_URL: base, SIEVE_API_KEY: process.env[KEY_VAR] }).key);
     checks.push(
       probe.ok
         ? { section, status: "ok", title: `remote MCP at ${new URL(base).host}`, detail: `${where}, ${probe.detail}` }
-        : { section, status: "fail", title: `remote MCP at ${remoteUrl} does not work`, detail: probe.detail, fix: probe.detail.includes("not set") ? `export ${KEY_VAR}=sk_sieve_...` : "create a new key in the sieve console" },
+        : { section, status: "fail", title: `remote MCP at ${remoteUrl} does not work`, detail: probe.detail, fix: probe.detail.includes("not set") ? `run sieve login, or export ${KEY_VAR}=sk_sieve_...` : "run sieve login again, or create a new key in the sieve console" },
     );
     return checks;
   }
@@ -206,8 +207,9 @@ async function entryChecks(agent: Agent, scope: Scope, entry: Json, file: string
       checks.push({ section, status: "warn", title: `$${name} is referenced but not set in this shell`, fix: `export ${name}=... in the environment the agent starts from` });
     }
   }
-  if (env.SIEVE_CLOUD_URL) {
-    const probe = await probeSync(env.SIEVE_CLOUD_URL, process.env[KEY_VAR]);
+  const cloud = cloudAuth({ SIEVE_CLOUD_URL: env.SIEVE_CLOUD_URL, SIEVE_API_KEY: process.env[KEY_VAR] });
+  if (cloud.url) {
+    const probe = await probeSync(cloud.url, cloud.key);
     checks.push(
       probe.ok
         ? { section, status: "ok", title: "cloud sync reachable", detail: probe.detail }

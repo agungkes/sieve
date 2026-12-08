@@ -186,7 +186,7 @@ The Invitations tab lists pending links (revocable) and, for every accepted link
 
 ## API keys
 
-Each member creates their own keys in the console (API keys tab). A key belongs to one user and one project. The plaintext (`sk_sieve_...`) is shown once; D1 stores only its SHA-256 hash, with a label, the creation time and when it was last used.
+Each member creates their own keys in the console (Settings), or lets `sieve login` create one for a machine (see below). A key belongs to one user and one project. The plaintext (`sk_sieve_...`) is shown once; D1 stores only its SHA-256 hash, with a label, the creation time and when it was last used.
 
 Every sync and `/mcp` request looks the key up in one query that also requires the key's user to still be a member of the project and not banned. Removing a member, a member leaving, or a super admin banning the user makes their keys fail with 401 on the next request; unbanning makes them work again.
 
@@ -194,7 +194,18 @@ Keys live in the Worker's own `api_keys` table rather than better-auth's API key
 
 Who wrote what is recorded on the server from the key: `events.author_id`, `memories.updated_by` and `shared_sources.created_by`. The console shows the author's name. The sync wire format to local clients does not change.
 
-The CLI keeps two emergency tools; it does not create keys:
+### `sieve login` (device flow)
+
+`sieve login` uses better-auth's `deviceAuthorization` plugin (RFC 8628, migration `0008`), limited to the client id `sieve-cli`:
+
+1. The CLI calls `POST /api/auth/device/code` and opens `/device?user_code=...` in the browser.
+2. The signed-in user checks the code on the console's `/device` page and approves (the page calls `GET /api/auth/device`, which claims the code for that session, then `POST /api/auth/device/approve`).
+3. The CLI polls `POST /api/auth/device/token` and receives a session token. With the `bearer` plugin that token works as `Authorization: Bearer`; console routes skip the Origin check only for bearer requests without cookies, which a browser cannot forge.
+4. The CLI lists the user's projects (`GET /api/projects`), asks which one to use when there are several, creates a key labelled `sieve CLI on <hostname>`, revokes the key from a previous login on that machine, and signs the session out.
+
+`DELETE /v1/key` lets a key revoke itself (`sieve logout`). The trade-off of the bearer plugin: while the CLI holds the session token (seconds), that token can call any better-auth endpoint for the account.
+
+The repo's key script keeps two emergency tools; it does not create keys:
 
 ```sh
 bun run keys list [--local]              # every key with its project, owner and last use

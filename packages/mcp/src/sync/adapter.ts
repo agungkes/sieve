@@ -8,6 +8,8 @@ import {
   type SyncEvent,
 } from "@agungkes/sieve-core";
 
+import { cloudAuth } from "../auth/credentials";
+
 export const SYNC_TIMEOUT_MS = 5000;
 
 export class CloudError extends Error {
@@ -30,9 +32,9 @@ export interface CloudAdapter {
   report(body: ReportRequest): Promise<void>;
 }
 
-/** Returns null when SIEVE_CLOUD_URL is unset: the server then runs local-only. */
+/** Returns null when neither SIEVE_CLOUD_URL nor a `sieve login` is set: the server then runs local-only. */
 export function createCloudAdapter(env: NodeJS.ProcessEnv = process.env): CloudAdapter | null {
-  const raw = env.SIEVE_CLOUD_URL?.trim();
+  const { url: raw, key } = cloudAuth(env);
   if (!raw) return null;
   const base = new URL(raw);
   const projectId = env.SIEVE_PROJECT_ID?.trim() || undefined;
@@ -41,7 +43,7 @@ export function createCloudAdapter(env: NodeJS.ProcessEnv = process.env): CloudA
     accept: "application/json",
     "user-agent": "sieve-mcp",
   };
-  if (env.SIEVE_API_KEY) headers.authorization = `Bearer ${env.SIEVE_API_KEY}`;
+  if (key) headers.authorization = `Bearer ${key}`;
 
   const request = async (path: string, init: RequestInit = {}): Promise<unknown> => {
     const url = new URL(path, base);

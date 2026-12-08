@@ -81,13 +81,28 @@ export interface EntryOptions {
   mode: Mode;
   /** Base URL of the sieve cloud Worker, without a trailing slash. Remote mode, or local mode with sync. */
   cloudUrl?: string;
+  /** "login": the key comes from `sieve login` (~/.sieve/credentials.json) instead of $SIEVE_API_KEY. */
+  auth?: "env" | "login";
 }
+
+export function normalizeUrl(value: string): string {
+  const url = new URL(value.trim());
+  if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) {
+    throw new Error("use https:// (plain http is only accepted for localhost)");
+  }
+  return url.href.replace(/\/+$/, "").replace(/\/mcp$/, "");
+}
+
+/** Claude Code runs this before connecting to a remote server and sends the JSON it prints as headers. */
+export const authHeaderCommand = (): string =>
+  `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} run ${JSON.stringify(ENTRY.replaceAll("\\", "/"))} auth header`;
 
 /** The `mcpServers.sieve` value for one client. Secrets are always env references, never literal values. */
 export function mcpEntry(agent: Agent, opts: EntryOptions): Record<string, unknown> {
   const auth = { Authorization: `Bearer ${envRef(agent, KEY_VAR)}` };
   if (opts.mode === "remote") {
     const url = `${opts.cloudUrl}/mcp`;
+    if (agent === "claude" && opts.auth === "login") return { type: "http", url, headersHelper: authHeaderCommand() };
     if (agent === "claude") return { type: "http", url, headers: auth };
     if (agent === "cursor") return { url, headers: auth };
     return { httpUrl: url, headers: auth };
@@ -95,7 +110,8 @@ export function mcpEntry(agent: Agent, opts: EntryOptions): Record<string, unkno
   const env: Record<string, string> = {};
   // Cursor may start servers outside the workspace folder; pin the project root explicitly.
   if (agent === "cursor") env.SIEVE_ROOT = "${workspaceFolder}";
-  if (opts.cloudUrl) {
+  // With a login the daemon reads URL and key from ~/.sieve/credentials.json, so the config carries neither.
+  if (opts.cloudUrl && opts.auth !== "login") {
     env.SIEVE_CLOUD_URL = opts.cloudUrl;
     env[KEY_VAR] = envRef(agent, KEY_VAR);
   }

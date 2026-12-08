@@ -2,6 +2,8 @@ import { projectIdSchema } from "@agungkes/sieve-core";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { admin, organization } from "better-auth/plugins";
+import { bearer } from "better-auth/plugins/bearer";
+import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/admin/access";
 import type { Env } from "@worker/env";
@@ -15,6 +17,9 @@ export const trustedOrigins = (env: Env): string[] => [
   new URL(env.BETTER_AUTH_URL).origin,
   ...(env.TRUSTED_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean),
 ];
+
+/** The only client allowed to start a device login: `sieve login`. */
+export const CLI_CLIENT_ID = "sieve-cli";
 
 export type SignupPolicy = "open" | "invite-only";
 
@@ -78,6 +83,15 @@ export function createAuth(env: Env) {
       },
     },
     plugins: [
+      // `sieve login` (RFC 8628): the CLI gets a session token, mints an API key with it, then signs the session out.
+      deviceAuthorization({
+        expiresIn: "10m",
+        interval: "3s",
+        verificationUri: "/device",
+        validateClient: (clientId) => clientId === CLI_CLIENT_ID,
+      }),
+      // Lets that session token authenticate as `Authorization: Bearer`; the console itself keeps using cookies.
+      bearer(),
       admin({
         ac,
         roles: platformRoles,

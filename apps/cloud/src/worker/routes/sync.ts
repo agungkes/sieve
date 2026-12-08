@@ -76,3 +76,10 @@ syncRoutes.post(PATHS.report, requireKey, async (c) => {
   await writeReport(c.env.DB, who.projectId, who.userId, body);
   return c.json({ accepted: { usage: body.usage.length, sessions: body.sessions.length } });
 });
+
+/** `sieve logout`: a key revokes itself. */
+syncRoutes.delete("/v1/key", requireKey, async (c) => {
+  const who = c.get("who");
+  await c.env.DB.prepare("UPDATE api_keys SET revoked_at = ? WHERE id = ?").bind(Date.now(), who.keyId).run();
+  return c.json({ revoked: who.keyId });
+});

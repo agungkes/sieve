@@ -46,6 +46,7 @@ interface Install {
   scope: Scope;
   mode: Mode;
   cloudUrl?: string;
+  auth?: "env" | "login";
   entry: Json;
   file: string;
 }
@@ -55,9 +56,9 @@ type HookGroup = { matcher?: string; hooks?: Array<{ command?: string; [k: strin
 const where = (agent: Agent, scope: Scope) => `${AGENT_LABEL[agent]} (${scope})`;
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-function modeOf(entry: Json): { mode: Mode; cloudUrl?: string } {
+function modeOf(entry: Json): { mode: Mode; cloudUrl?: string; auth?: "env" | "login" } {
   const url = (entry.httpUrl ?? entry.url) as string | undefined;
-  if (url) return { mode: "remote", cloudUrl: url.replace(/\/+$/, "").replace(/\/mcp$/, "") };
+  if (url) return { mode: "remote", cloudUrl: url.replace(/\/+$/, "").replace(/\/mcp$/, ""), auth: entry.headersHelper ? "login" : "env" };
   return { mode: "local", cloudUrl: (entry.env as Record<string, string> | undefined)?.SIEVE_CLOUD_URL };
 }
 
@@ -104,9 +105,9 @@ async function refresh(project: string): Promise<Row[]> {
     return [{ area: "sieve", before: "not configured for any agent", after: "nothing to upgrade; run sieve setup" }];
   }
   for (const install of installs) {
-    const { agent, scope, mode, cloudUrl } = install;
-    const opts: SetupOptions = { project, agents: [agent], scope, mode, cloudUrl, components: { mcp: true, rules: true, hook: true } };
-    const expected = mcpEntry(agent, { mode, cloudUrl });
+    const { agent, scope, mode, cloudUrl, auth } = install;
+    const opts: SetupOptions = { project, agents: [agent], scope, mode, cloudUrl, auth, components: { mcp: true, rules: true, hook: true } };
+    const expected = mcpEntry(agent, { mode, cloudUrl, auth });
     if (!sameJson(install.entry, expected)) {
       const paths = agentPaths(agent, scope, project);
       if (paths.mcpViaCli && !which("claude")) {

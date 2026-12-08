@@ -2,6 +2,7 @@ import * as p from "@clack/prompts";
 import { existsSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { readCredentials } from "../auth/credentials";
 import { type Json, readJson, upsertBlock, writeJson, writeText } from "./files";
 import { probeRemote, probeSync } from "./probe";
 import {
@@ -18,6 +19,7 @@ import {
   KEY_VAR,
   type Mode,
   mcpEntry,
+  normalizeUrl,
   RULES_TEMPLATE,
   type Scope,
   SERVER_NAME,
@@ -41,8 +43,15 @@ export interface SetupOptions {
   scope: Scope;
   mode: Mode;
   cloudUrl?: string;
+  auth?: "env" | "login";
   components: Components;
 }
+
+/** True when `sieve login` holds a key for this cloud. */
+const loggedInTo = (cloudUrl: string | undefined) => {
+  const creds = readCredentials();
+  return !!(creds && cloudUrl && new URL(creds.cloud_url).origin === new URL(cloudUrl).origin);
+};
 
 export interface Change {
   file: string;
@@ -151,6 +160,9 @@ export async function planSetup(opts: SetupOptions): Promise<Plan> {
       changes.push({ file, action: action(file), what: `${label}: session journal hooks (prompts, commands, edits, errors; summary at session start)`, apply: () => applySessionHooks(file) });
     }
   }
+  if (opts.mode === "remote" && opts.auth === "login" && opts.agents.some((a) => a !== "claude")) {
+    notes.push(`Cursor and Gemini CLI send the key from $${KEY_VAR}: export ${KEY_VAR}="$(sieve auth token)" in the environment they start from.`);
+  }
   if (opts.mode === "local" && opts.scope === "project" && opts.components.mcp) {
     notes.push("Project-scope local configs contain absolute paths to this machine's Bun and sieve install; teammates should run setup themselves (user scope avoids committing them).");
   }
@@ -167,13 +179,6 @@ const display = (file: string, project: string) => {
   return file.startsWith(home()) ? `~${file.slice(home().length)}` : file;
 };
 
-function normalizeUrl(value: string): string {
-  const url = new URL(value.trim());
-  if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname)) {
-    throw new Error("use https:// (plain http is only accepted for localhost)");
-  }
-  return url.href.replace(/\/+$/, "").replace(/\/mcp$/, "");
-}
 
 function ask<T>(value: T): Exclude<T, symbol> {
   if (p.isCancel(value)) {
@@ -209,10 +214,12 @@ export async function runSetup(argv: string[]): Promise<void> {
       scope: (values.scope ?? (mode === "local" ? "user" : "project")) as Scope,
       mode,
       cloudUrl: values["cloud-url"] ? normalizeUrl(values["cloud-url"]) : undefined,
+      auth: undefined,
       components: { mcp: !skip.has("mcp"), rules: !skip.has("rules"), hook: !skip.has("hook"), session: !skip.has("session") },
     };
     if (!opts.agents.length || opts.agents.some((a) => !AGENTS.includes(a))) throw new Error(`--agents must list some of: ${AGENTS.join(", ")}`);
     if (mode === "remote" && !opts.cloudUrl) throw new Error("--mode remote needs --cloud-url");
+    opts.auth = !process.env[KEY_VAR] && loggedInTo(opts.cloudUrl) ? "login" : "env";
     const plan = await planSetup(opts);
     await applyPlan(plan);
     for (const c of plan.changes) console.log(`${c.action === "create" ? "created" : "updated"} ${display(c.file, project)}  (${c.what})`);
@@ -243,6 +250,7 @@ export async function runSetup(argv: string[]): Promise<void> {
 
   let cloudUrl: string | undefined;
   let key: string | undefined;
+  let auth: "env" | "login" = "env";
   const wantsCloud =
     mode === "remote" ||
     ask(await p.confirm({ message: "Sync memories with a sieve cloud project?", initialValue: false }));
@@ -262,14 +270,36 @@ export async function runSetup(argv: string[]): Promise<void> {
         }),
       ),
     );
-    key =
-      process.env[KEY_VAR] ||
-      ask(
-        await p.password({
-          message: `API key for this project (from the sieve console). Used only to test the connection; configs reference $${KEY_VAR}.`,
-          validate: (v) => (v?.startsWith("sk_sieve_") ? undefined : "keys start with sk_sieve_"),
+    const stored = readCredentials();
+    if (process.env[KEY_VAR]) {
+      key = process.env[KEY_VAR];
+    } else if (stored && loggedInTo(cloudUrl)) {
+      p.log.info(`Using your sieve login: project ${stored.project_name} (${stored.project_id}).`);
+      key = stored.api_key;
+      auth = "login";
+    } else {
+      const how = ask(
+        await p.select({
+          message: "How should this machine authenticate?",
+          options: [
+            { value: "login", label: "Log in with the browser", hint: "recommended: creates a key for this machine, no env vars to set" },
+            { value: "paste", label: "Paste an API key", hint: `configs then reference $${KEY_VAR}` },
+          ],
         }),
       );
+      if (how === "login") {
+        const { loginInteractive } = await import("./login-cli");
+        key = (await loginInteractive(cloudUrl)).api_key;
+        auth = "login";
+      } else {
+        key = ask(
+          await p.password({
+            message: `API key for this project (from the sieve console). Used only to test the connection; configs reference $${KEY_VAR}.`,
+            validate: (v) => (v?.startsWith("sk_sieve_") ? undefined : "keys start with sk_sieve_"),
+          }),
+        );
+      }
+    }
     const spin = p.spinner();
     spin.start("Testing the connection");
     const result = mode === "remote" ? await probeRemote(cloudUrl, key) : await probeSync(cloudUrl, key);
@@ -309,6 +339,7 @@ export async function runSetup(argv: string[]): Promise<void> {
     scope,
     mode,
     cloudUrl,
+    auth,
     components: { mcp: picked.includes("mcp"), rules: picked.includes("rules"), hook: picked.includes("hook"), session: picked.includes("session") },
   };
   let plan: Plan;

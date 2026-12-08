@@ -76,3 +76,42 @@ test("a local server reports daily usage and session digests, re-sending only wh
     server.stop(true);
   }
 });
+
+test("sieve login stores a project key that sync then uses without env vars, and logout revokes it", async () => {
+  const { login, logout } = await import("@agungkes/sieve/src/setup/login");
+  const { readCredentials } = await import("@agungkes/sieve/src/auth/credentials");
+  const { call, createProject, user } = await import("./helpers");
+  const env = createTestEnv();
+  const server = Bun.serve({ port: 0, fetch: (req) => worker.fetch(req, env) });
+  const cloudUrl = server.url.href.replace(/\/$/, "");
+  const owner = await user(env, "cli-owner@test.dev");
+  await createProject(env, owner, "first");
+  await createProject(env, owner, "second");
+  try {
+    let shownUrl = "";
+    const creds = await login(cloudUrl, {
+      show: (code, url) => {
+        shownUrl = url;
+        // Plays the browser: the signed-in owner opens the code (which claims it), then approves it.
+        void call(env, owner, "GET", `/api/auth/device?user_code=${code}`).then(() => call(env, owner, "POST", "/api/auth/device/approve", { userCode: code }));
+      },
+      choose: async (projects) => projects.find((p) => p.slug === "second")!,
+    });
+    expect(shownUrl).toContain("/device?user_code=");
+    expect(creds).toMatchObject({ cloud_url: cloudUrl, project_id: "second" });
+    expect(readCredentials()?.api_key).toBe(creds.api_key);
+    // The login session was signed out; only the API key remains.
+    expect(env.sqlite.query("SELECT count(*) AS n FROM session WHERE userId = (SELECT id FROM user WHERE email = 'cli-owner@test.dev')").get()).toEqual({ n: 1 });
+
+    const adapter = createCloudAdapter({})!;
+    expect(adapter.host).toBe(new URL(cloudUrl).host);
+    expect((await adapter.pull()).events).toEqual([]);
+
+    expect(await logout()).toContain("Logged out");
+    expect(readCredentials()).toBeNull();
+    const revoked = await fetch(`${cloudUrl}/v1/sync/pull`, { headers: { authorization: `Bearer ${creds.api_key}` } });
+    expect(revoked.status).toBe(401);
+  } finally {
+    server.stop(true);
+  }
+}, 20_000);

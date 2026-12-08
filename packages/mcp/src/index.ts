@@ -12,6 +12,9 @@ const USAGE = `usage:
   sieve                                      stdio MCP server (through the shared daemon)
   sieve setup [flags]                        connect Claude Code, Cursor and Gemini CLI to sieve (interactive)
   sieve doctor [flags]                       check that everything is wired up correctly
+  sieve login [--cloud-url URL]              sign in through the browser and store an API key for one project
+  sieve logout                               revoke that key and forget it
+  sieve auth status|header|token             show the login; header prints it as an HTTP header (Claude Code headersHelper), token the bare key
   sieve upgrade [--pull]                     refresh every integration to this version; --pull also updates the checkout
   sieve upgrade --uninstall [--purge-data]   remove sieve from every agent (and delete ~/.sieve)
   sieve daemon                               run the daemon in the foreground
@@ -29,6 +32,12 @@ try {
     const dirIndex = rest.indexOf("--dir");
     const project = resolve(dirIndex >= 0 && rest[dirIndex + 1] ? rest[dirIndex + 1]! : process.cwd());
     console.log(await runUpgrade({ project, mode: flags.has("--uninstall") ? "uninstall" : "upgrade", pull: flags.has("--pull"), purgeData: flags.has("--purge-data") }));
+  } else if (command === "login") {
+    await (await import("./setup/login-cli")).runLogin(rest);
+  } else if (command === "logout") {
+    console.log(await (await import("./setup/login")).logout());
+  } else if (command === "auth" && (rest[0] === "status" || rest[0] === "header" || rest[0] === "token")) {
+    await (await import("./setup/login-cli")).runAuth(rest[0]);
   } else if (command === "doctor") {
     await (await import("./setup/doctor")).runDoctor(rest);
   } else if (command === "daemon" && !rest[0]) {
