@@ -183,7 +183,7 @@ function ask<T>(value: T): Exclude<T, symbol> {
   return value as Exclude<T, symbol>;
 }
 
-/** `sieve-mcp setup [--yes] [--agents claude,cursor] [--scope user] [--mode local] [--cloud-url URL] [--skip hook,rules] [--dir PATH]` */
+/** `sieve setup [--yes] [--agents claude,cursor] [--scope user] [--mode local] [--cloud-url URL] [--skip hook,rules] [--dir PATH]` */
 export async function runSetup(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
@@ -328,7 +328,7 @@ export async function runSetup(argv: string[]): Promise<void> {
   }
   await applyPlan(plan);
   p.log.success(`Wrote ${plan.changes.length} file(s). Existing files were backed up as <file>.sieve.bak.`);
-  const next = ["Restart the agents (or reload MCP servers) to pick up the config.", "Check everything with: sieve-mcp doctor"];
+  const next = ["Restart the agents (or reload MCP servers) to pick up the config.", "Check everything with: sieve doctor"];
   if (cloudUrl && !process.env[KEY_VAR]) next.unshift(`Add to your shell profile (not to the repo): export ${KEY_VAR}=${key}`);
   p.outro(next.join("\n"));
 }

@@ -101,7 +101,7 @@ async function refresh(project: string): Promise<Row[]> {
   const rows: Row[] = [];
   const installs = await findInstalls(project);
   if (!installs.length) {
-    return [{ area: "sieve", before: "not configured for any agent", after: "nothing to upgrade; run sieve-mcp setup" }];
+    return [{ area: "sieve", before: "not configured for any agent", after: "nothing to upgrade; run sieve setup" }];
   }
   for (const install of installs) {
     const { agent, scope, mode, cloudUrl } = install;
@@ -110,7 +110,7 @@ async function refresh(project: string): Promise<Row[]> {
     if (!sameJson(install.entry, expected)) {
       const paths = agentPaths(agent, scope, project);
       if (paths.mcpViaCli && !which("claude")) {
-        rows.push({ area: `${where(agent, scope)} MCP server`, before: "outdated", after: "claude CLI not found; rerun sieve-mcp setup" });
+        rows.push({ area: `${where(agent, scope)} MCP server`, before: "outdated", after: "claude CLI not found; rerun sieve setup" });
       } else {
         await (paths.mcpViaCli ? applyMcpViaClaudeCli(opts) : applyMcp(install.file, agent, opts));
         const before = Array.isArray(install.entry.args) ? `args ${(install.entry.args as string[]).join(" ")}` : String(install.entry.url ?? install.entry.httpUrl ?? "outdated");
@@ -176,7 +176,7 @@ export function codeStatus(checkout = dirname(ENTRY)): Row & { root?: string; be
   return {
     area: "sieve code",
     before: `checkout at ${head}`,
-    after: behind ? `${behind} commit(s) behind upstream${note}; run sieve_upgrade with pull, or sieve-mcp upgrade --pull` : `up to date${note}`,
+    after: behind ? `${behind} commit(s) behind upstream${note}; run sieve_upgrade with pull, or sieve upgrade --pull` : `up to date${note}`,
     root,
     behind,
     dirty,
@@ -279,7 +279,7 @@ export function renderRows(rows: Row[]): string {
   return ["| area | before | after |", "|---|---|---|", ...rows.map((r) => `| ${cell(r.area)} | ${cell(r.before)} | ${cell(r.after)} |`)].join("\n");
 }
 
-/** sieve_upgrade / `sieve-mcp upgrade`: refresh every integration to this version (or remove them), report the code status. */
+/** sieve_upgrade / `sieve upgrade`: refresh every integration to this version (or remove them), report the code status. */
 export async function runUpgrade(opts: UpgradeOptions): Promise<string> {
   if (opts.mode === "uninstall") {
     return `${renderRows(await uninstall(opts.project, opts.purgeData === true))}\n\nRestart your agents so they drop the sieve server and hooks.`;

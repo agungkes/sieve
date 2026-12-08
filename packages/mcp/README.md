@@ -10,7 +10,7 @@ Everything runs locally and deterministically: chunking, HTML to Markdown, summa
 
 Two ways to connect:
 
-- **stdio (this package).** Each MCP client session starts `sieve-mcp`, which is a thin proxy to one shared daemon per machine. All ten tools, local files and shell.
+- **stdio (this package).** Each MCP client session starts `sieve`, which is a thin proxy to one shared daemon per machine. All ten tools, local files and shell.
 - **HTTP (remote).** Point the client at the `/mcp` endpoint of the deployed `apps/cloud` Worker. Memory, search and indexing straight from D1, nothing to install; no shell or file tools. See `apps/cloud/README.md`.
 
 ## Tools
@@ -49,6 +49,8 @@ Each project's index (memories, indexed output, stats, sync outbox) lives outsid
 
 ### Connect your agents: `setup` and `doctor`
 
+`bun link` inside `packages/mcp` puts a `sieve` command on your `PATH` (in `~/.bun/bin`), so `sieve setup`, `sieve doctor` and `sieve upgrade` work from any folder. Without it, run the entry file with Bun as below. Either way the MCP configs that `setup` writes call Bun with the entry file's absolute path, not the `sieve` command.
+
 From inside the project you want to use sieve in:
 
 ```sh
@@ -79,7 +81,7 @@ The manual configs below are what `setup` writes; use them if you prefer to edit
 
 ### The shared daemon
 
-`sieve-mcp` does not run the tools itself. It connects to `~/.sieve/daemon.sock` (starting the daemon if nothing is listening) and pipes MCP messages through. Every session tells the daemon its project root and its environment (only the allowlisted variables, `SIEVE_ENV_ALLOW` extras and the `SIEVE_*` sync settings), so one daemon serves any number of sessions across projects, and two sessions never see each other's root or tokens.
+`sieve` does not run the tools itself. It connects to `~/.sieve/daemon.sock` (starting the daemon if nothing is listening) and pipes MCP messages through. Every session tells the daemon its project root and its environment (only the allowlisted variables, `SIEVE_ENV_ALLOW` extras and the `SIEVE_*` sync settings), so one daemon serves any number of sessions across projects, and two sessions never see each other's root or tokens.
 
 - The daemon keeps no per-session state: it caches one SQLite handle and sync worker per project and nothing else. If it restarts, each proxy reconnects, replays the session's `initialize`, and fails only the requests that were in flight (JSON-RPC error, "retry it").
 - It restarts itself when the source on disk changes (the handshake carries a hash of the code), and exits after 15 idle minutes (`SIEVE_DAEMON_IDLE_MS`).
@@ -171,7 +173,7 @@ It fails open: bad input, any error, or `SIEVE_HOOKS=off` lets the call through.
 
 ### Upgrade and uninstall
 
-`sieve_upgrade` (tool) and `sieve-mcp upgrade` (CLI) work like context-mode's `ctx_upgrade`: they do not download anything by themselves, they bring the integrations in line with the sieve that is running.
+`sieve_upgrade` (tool) and `sieve upgrade` (CLI) work like context-mode's `ctx_upgrade`: they do not download anything by themselves, they bring the integrations in line with the sieve that is running.
 
 - Finds every place sieve is configured (Claude Code, Cursor, Gemini CLI; project and user scope) and rewrites what is out of date: MCP entries pointing at an old checkout or Bun path, agent rules from an older template, Claude Code hooks pointing at another checkout or missing events. Components added in newer versions are installed too, for example the session journal for local Claude Code installs (skipped when `SIEVE_SESSION=off`). Other servers, hooks and file contents are left alone, and files keep a `.sieve.bak` copy.
 - Reports where sieve runs from. In a git checkout it fetches and says how many commits it is behind; `pull: true` / `--pull` fast-forwards a clean checkout and runs `bun install` (the daemon restarts itself on the next session because the code hash changes). Installed as a package, it points at `bun update -g sieve-mcp`.

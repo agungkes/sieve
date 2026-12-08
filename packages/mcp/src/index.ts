@@ -9,14 +9,14 @@ import { ROOT } from "./sdk/workspace";
 import { createSieveServer } from "./server";
 
 const USAGE = `usage:
-  sieve-mcp                     stdio MCP server (through the shared daemon)
-  sieve-mcp setup [flags]       connect Claude Code, Cursor and Gemini CLI to sieve (interactive)
-  sieve-mcp doctor [flags]      check that everything is wired up correctly
-  sieve-mcp upgrade [--pull]    refresh every integration to this version; --pull also updates the checkout
-  sieve-mcp upgrade --uninstall [--purge-data]   remove sieve from every agent (and delete ~/.sieve)
-  sieve-mcp daemon              run the daemon in the foreground
-  sieve-mcp daemon status|stop
-  sieve-mcp setup-hooks [dir]   only the Claude Code hook and CLAUDE.md rules, no prompts`;
+  sieve                                      stdio MCP server (through the shared daemon)
+  sieve setup [flags]                        connect Claude Code, Cursor and Gemini CLI to sieve (interactive)
+  sieve doctor [flags]                       check that everything is wired up correctly
+  sieve upgrade [--pull]                     refresh every integration to this version; --pull also updates the checkout
+  sieve upgrade --uninstall [--purge-data]   remove sieve from every agent (and delete ~/.sieve)
+  sieve daemon                               run the daemon in the foreground
+  sieve daemon status|stop
+  sieve setup-hooks [dir]                    only the Claude Code hook and CLAUDE.md rules, no prompts`;
 
 const [command, ...rest] = Bun.argv.slice(2);
 

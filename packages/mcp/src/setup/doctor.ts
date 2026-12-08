@@ -173,7 +173,7 @@ async function entryChecks(agent: Agent, scope: Scope, entry: Json, file: string
   const remoteUrl = (entry.httpUrl ?? entry.url) as string | undefined;
   if (remoteUrl) {
     if (agent === "gemini" && !entry.httpUrl) {
-      checks.push({ section, status: "warn", title: "Gemini entry uses `url` (SSE)", fix: "use `httpUrl` for Streamable HTTP; rerun sieve-mcp setup" });
+      checks.push({ section, status: "warn", title: "Gemini entry uses `url` (SSE)", fix: "use `httpUrl` for Streamable HTTP; rerun sieve setup" });
     }
     const base = remoteUrl.replace(/\/+$/, "").replace(/\/mcp$/, "");
     const probe = await probeRemote(base, process.env[KEY_VAR]);
@@ -188,12 +188,12 @@ async function entryChecks(agent: Agent, scope: Scope, entry: Json, file: string
   const command = String(entry.command ?? "");
   const args = (entry.args as string[] | undefined) ?? [];
   const commandOk = isAbsolute(command) ? existsSync(command) : which(command) !== null;
-  if (!commandOk) checks.push({ section, status: "fail", title: `command not found: ${command}`, detail: where, fix: "rerun sieve-mcp setup (Bun may have moved)" });
+  if (!commandOk) checks.push({ section, status: "fail", title: `command not found: ${command}`, detail: where, fix: "rerun sieve setup (Bun may have moved)" });
   const target = args.find((a) => a.endsWith(".ts"));
   if (!target || !existsSync(target)) {
-    checks.push({ section, status: "fail", title: "the configured sieve entry file does not exist", detail: `${where}: ${target ?? "(none)"}`, fix: "rerun sieve-mcp setup" });
+    checks.push({ section, status: "fail", title: "the configured sieve entry file does not exist", detail: `${where}: ${target ?? "(none)"}`, fix: "rerun sieve setup" });
   } else if (resolve(target) !== ENTRY) {
-    checks.push({ section, status: "warn", title: "points to a different sieve checkout", detail: target, fix: "rerun sieve-mcp setup from the checkout you want" });
+    checks.push({ section, status: "warn", title: "points to a different sieve checkout", detail: target, fix: "rerun sieve setup from the checkout you want" });
   } else if (commandOk) {
     checks.push({ section, status: "ok", title: "local MCP server configured", detail: where });
   }
@@ -227,7 +227,7 @@ async function rulesCheck(agent: Agent, scope: Scope, project: string): Promise<
   const section = AGENT_LABEL[agent];
   return body === template
     ? { section, status: "ok", title: "agent rules up to date", detail: tilde(paths.rules) }
-    : { section, status: "warn", title: "agent rules are outdated", detail: tilde(paths.rules), fix: "rerun sieve-mcp setup" };
+    : { section, status: "warn", title: "agent rules are outdated", detail: tilde(paths.rules), fix: "rerun sieve setup" };
 }
 
 /** Runs the exact configured hook command against a large and a small file. */
@@ -265,7 +265,7 @@ async function hookChecks(project: string): Promise<{ checks: Check[]; installed
     checks.push(
       works
         ? { section, status: "ok", title: "PreToolUse hook works", detail: tilde(file) }
-        : { section, status: "fail", title: "PreToolUse hook is configured but does not answer", detail: `${tilde(file)}: ${command}`, fix: "rerun sieve-mcp setup" },
+        : { section, status: "fail", title: "PreToolUse hook is configured but does not answer", detail: `${tilde(file)}: ${command}`, fix: "rerun sieve setup" },
     );
   }
   if (installed && process.env.SIEVE_HOOKS === "off") {
@@ -299,8 +299,8 @@ async function sessionHookChecks(files: string[]): Promise<Check[]> {
     const injected = send({ hook_event_name: "SessionStart", session_id: "doctor-second", cwd: scratch, source: "startup" });
     checks.push(
       injected.includes("doctor session check")
-        ? { section, status: missing.length ? "warn" : "ok", title: "session journal hooks work", detail: missing.length ? `${tilde(file)}; missing on ${missing.join(", ")}` : tilde(file), fix: missing.length ? "rerun sieve-mcp setup" : undefined }
-        : { section, status: "fail", title: "session journal hook is configured but does not record or inject", detail: `${tilde(file)}: ${command}`, fix: "rerun sieve-mcp setup; errors are logged to ~/.sieve/hook-errors.log" },
+        ? { section, status: missing.length ? "warn" : "ok", title: "session journal hooks work", detail: missing.length ? `${tilde(file)}; missing on ${missing.join(", ")}` : tilde(file), fix: missing.length ? "rerun sieve setup" : undefined }
+        : { section, status: "fail", title: "session journal hook is configured but does not record or inject", detail: `${tilde(file)}: ${command}`, fix: "rerun sieve setup; errors are logged to ~/.sieve/hook-errors.log" },
     );
   }
   if (checks.length && (process.env.SIEVE_SESSION === "off" || process.env.SIEVE_HOOKS === "off")) {
@@ -317,7 +317,7 @@ export async function collectChecks(project: string, opts: { e2e?: boolean } = {
     const probe = await probeLocal(project);
     const section = "Local session";
     if (!probe.ok) {
-      checks.push({ section, status: "fail", title: "could not start a session through the daemon", detail: probe.detail, fix: "run: sieve-mcp daemon (foreground) and read its output" });
+      checks.push({ section, status: "fail", title: "could not start a session through the daemon", detail: probe.detail, fix: "run: sieve daemon (foreground) and read its output" });
     } else {
       checks.push({
         section,
@@ -359,15 +359,15 @@ export async function collectChecks(project: string, opts: { e2e?: boolean } = {
   const hooks = await hookChecks(project);
   checks.push(...hooks.checks);
   if (hooks.installed && !claudeServer) {
-    checks.push({ section: AGENT_LABEL.claude, status: "warn", title: "hook installed but Claude Code has no sieve MCP server", detail: "the hook would point the agent at tools it does not have", fix: "sieve-mcp setup" });
+    checks.push({ section: AGENT_LABEL.claude, status: "warn", title: "hook installed but Claude Code has no sieve MCP server", detail: "the hook would point the agent at tools it does not have", fix: "sieve setup" });
   }
   if (!configured) {
-    checks.push({ section: "Agents", status: "fail", title: "no agent is configured to use sieve", fix: "sieve-mcp setup" });
+    checks.push({ section: "Agents", status: "fail", title: "no agent is configured to use sieve", fix: "sieve setup" });
   }
   return checks;
 }
 
-/** `sieve-mcp doctor [--dir PATH] [--json] [--skip-e2e]`; exits 1 when a check fails. */
+/** `sieve doctor [--dir PATH] [--json] [--skip-e2e]`; exits 1 when a check fails. */
 export async function runDoctor(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,

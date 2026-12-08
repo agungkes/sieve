@@ -32,7 +32,7 @@ export function CreateProject({ onCreated, autoFocus }: { onCreated: (slug: stri
         <Field>
           <FieldLabel htmlFor="project-slug">Project id</FieldLabel>
           <Input id="project-slug" value={slug} placeholder={suggested} onChange={(e) => setSlug(e.target.value)} aria-describedby="slug-hint" spellCheck={false} />
-          <FieldDescription id="slug-hint">Letters, digits, _ . and -. Local sieve-mcp uses it as SIEVE_PROJECT_ID.</FieldDescription>
+          <FieldDescription id="slug-hint">Letters, digits, _ . and -. The local sieve uses it as SIEVE_PROJECT_ID.</FieldDescription>
         </Field>
         <FieldError id="create-error">{error}</FieldError>
       </FieldGroup>

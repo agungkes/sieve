@@ -22,7 +22,7 @@ cd packages/mcp && bun test test/hooks.test.ts -t "blocks large"   # one file / 
 Three workspaces:
 
 - `packages/core` (`@sieve/core`): code shared by the local server and the Worker. `protocol.ts` is the sync wire contract (zod/mini schemas, limits such as `MAX_PUSH_EVENTS`, `MAX_EVENT_PAYLOAD_BYTES`); `text.ts` (4 KB Markdown/code-aware chunker, async `htmlToMarkdown` built on HTMLRewriter so it runs on Workers), `search.ts` (FTS query builders, RRF fusion, snippets, `formatHits`), `net.ts` (`isBlockedIp`), `memory.ts` (2 KB recall formatter).
-- `packages/mcp` (`sieve-mcp`): local MCP server over stdio with 8 `sieve_*` tools.
+- `packages/mcp` (`sieve-mcp`): local MCP server over stdio with 10 `sieve_*` tools; CLI command `sieve`.
 - `apps/cloud` (`@sieve/cloud`): Cloudflare Worker (Hono + D1) with the sync API, a stateless remote MCP endpoint (5 tools), and a React console.
 
 ### Local server (`packages/mcp`)
@@ -34,7 +34,7 @@ Three workspaces:
 - `sandbox/net-guard.ts`: SSRF guard that checks DNS answers inside the socket's `lookup`, so the checked IP is the connected IP (DNS-rebinding safe).
 - `sync/`: outbox in SQLite, background push, pull on `sieve_recall`; schemas come from `@sieve/core`.
 - `session/` + `hooks/session.ts`: automatic session journal (`session_events` table). The hook writes SQLite directly and must never create a new index next to one the daemon has not moved yet, so it resolves the file with `currentIndexPath()` (no renames) and registers roots with `registerRoot()`. sieve's own tool calls are journaled in `server.ts` under `ctx.mcpReq._meta["claudecode/sessionId"]`, falling back to one session per connection. Bodies are redacted (`session/redact.ts`) and capped at 4 KB.
-- `setup/upgrade.ts`: `sieve_upgrade` / `sieve-mcp upgrade` re-applies setup's writers to every existing install (reusing doctor's discovery), adds new default components, reports the git status of the sieve checkout and pulls only on request; uninstall removes every sieve entry. Tests pass `checkCode: false` so they never fetch from GitHub.
+- `setup/upgrade.ts`: `sieve_upgrade` / `sieve upgrade` re-applies setup's writers to every existing install (reusing doctor's discovery), adds new default components, reports the git status of the sieve checkout and pulls only on request; uninstall removes every sieve entry. Tests pass `checkCode: false` so they never fetch from GitHub.
 - `setup/`: `setup` (interactive via @clack/prompts, or `--yes`) writes MCP config, agent rules (`templates/AGENT_RULES.md`) and the Claude Code hook (`hooks/pre-tool-use.ts`) for Claude Code, Cursor and Gemini CLI; `doctor` verifies the result. Use the `home()` and `which()` helpers in `setup/targets.ts` instead of `os.homedir()` / `Bun.which()`: Bun keeps their startup values, which breaks tests that point `HOME`/`PATH` at temp dirs (and can leak into the real home directory).
 
 ### Cloud (`apps/cloud`)

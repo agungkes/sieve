@@ -71,7 +71,7 @@ export default function MemoriesPage() {
           <Alert className="wrap-anywhere">
             {query
               ? `No memories match "${query}". Try fewer words, or show recent memories.`
-              : "No memories yet. An agent saves one with sieve_remember, from a local sieve-mcp with cloud sync or through /mcp with an API key from the API keys tab."}
+              : "No memories yet. An agent saves one with sieve_remember, from a local sieve with cloud sync or through /mcp with an API key from the API keys tab."}
           </Alert>
         ))}
     </section>

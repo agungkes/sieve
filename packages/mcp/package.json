@@ -5,7 +5,7 @@
   "type": "module",
   "private": true,
   "bin": {
-    "sieve-mcp": "src/index.ts"
+    "sieve": "src/index.ts"
   },
   "scripts": {
     "start": "bun run src/index.ts",

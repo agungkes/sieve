@@ -2,7 +2,7 @@
 
 Cloud side of sieve, running on Cloudflare Workers with D1. One Worker serves:
 
-- the sync API that local `sieve-mcp` daemons push to and pull from (`/v1/sync/*`),
+- the sync API that local `sieve` daemons push to and pull from (`/v1/sync/*`),
 - a remote MCP endpoint (`/mcp`) so an agent can use a project's memories and shared sources without a local daemon,
 - a web console (`/`) where people sign up, create projects, invite teammates and manage their API keys,
 - a platform admin page (`/admin`) for super admins: users and projects as metadata, bans, project deletion, an audit log,
@@ -117,7 +117,7 @@ bun run db:migrate:local
 bun run dev
 ```
 
-Point `SIEVE_CLOUD_URL` at the dev server URL to test with a real `sieve-mcp`.
+Point `SIEVE_CLOUD_URL` at the dev server URL to test with a real local `sieve`.
 
 ## Accounts
 

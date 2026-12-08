@@ -168,6 +168,6 @@ describe("doctor", () => {
 
   test("nothing configured is a failure with a fix", async () => {
     const checks = await collectChecks(newProject(), { e2e: false });
-    expect(checks).toContainEqual(expect.objectContaining({ status: "fail", title: "no agent is configured to use sieve", fix: "sieve-mcp setup" }));
+    expect(checks).toContainEqual(expect.objectContaining({ status: "fail", title: "no agent is configured to use sieve", fix: "sieve setup" }));
   });
 });

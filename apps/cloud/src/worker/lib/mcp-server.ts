@@ -34,7 +34,7 @@ export function createMcpServer(db: Db, who: Principal): McpServer {
     "sieve_remember",
     {
       description:
-        "Save or overwrite a durable note under `key` in the cloud project. Local sieve-mcp daemons pull it on their next sync.",
+        "Save or overwrite a durable note under `key` in the cloud project. Local sieve daemons pull it on their next sync.",
       inputSchema: z.object({
         key: z.string().min(1).max(200).describe("Stable identifier, e.g. 'deploy/staging-steps'. Reusing a key replaces it."),
         content: z.string().min(1).max(100_000),

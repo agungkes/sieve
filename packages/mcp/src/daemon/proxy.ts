@@ -197,7 +197,7 @@ export async function runProxy(root: string): Promise<void> {
   await attach(false);
 }
 
-/** `sieve-mcp daemon status|stop` */
+/** `sieve daemon status|stop` */
 export async function controlDaemon(command: "status" | "stop"): Promise<void> {
   let socket: Socket;
   try {

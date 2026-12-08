@@ -41,7 +41,7 @@ export default function KeysPage() {
     <section aria-labelledby="keys-title">
       <h2 id="keys-title">API keys</h2>
       <p className="mb-4 text-muted-foreground">
-        A key lets sieve-mcp sync and lets an agent call /mcp as you, in this project only. It stops working when it is revoked or when you leave or are
+        A key lets the local sieve sync and lets an agent call /mcp as you, in this project only. It stops working when it is revoked or when you leave or are
         removed from the project.
       </p>
       <form onSubmit={submit}>
@@ -57,7 +57,7 @@ export default function KeysPage() {
       {created && (
         <Alert className="mt-4 gap-3">
           <CopyField id="new-key" label={`New key "${created.label || created.id}"`} value={created.key} />
-          <p>This is the only time the key is shown. Put it where your MCP client or sieve-mcp reads it, for example:</p>
+          <p>This is the only time the key is shown. Put it where your MCP client or the local sieve reads it, for example:</p>
           <pre className="rounded-md border bg-background p-3 whitespace-pre-wrap wrap-anywhere">{`SIEVE_CLOUD_URL=${location.origin}\nSIEVE_PROJECT_ID=${project.slug}\nSIEVE_API_KEY=${created.key}`}</pre>
           <Button variant="outline" className="justify-self-start" onClick={() => setCreated(null)}>
             I stored the key, hide it

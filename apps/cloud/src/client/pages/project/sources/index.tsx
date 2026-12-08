@@ -41,7 +41,7 @@ export default function SourcesPage() {
             ))}
           </ItemList>
         ) : (
-          <Alert>No shared sources yet. Index one with sieve_index through /mcp, or with share_to_cloud from a local sieve-mcp.</Alert>
+          <Alert>No shared sources yet. Index one with sieve_index through /mcp, or with share_to_cloud from a local sieve.</Alert>
         ))}
     </section>
   );

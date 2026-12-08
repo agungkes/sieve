@@ -372,7 +372,7 @@ export function createSieveServer(project: Project): McpServer {
       const summary = target ? summarizeSession(db, target) : null;
       return text(
         summary ??
-          "No recorded session yet for this project. Claude Code records sessions automatically when the sieve session hooks are installed (sieve-mcp setup); other clients record their sieve tool calls.",
+          "No recorded session yet for this project. Claude Code records sessions automatically when the sieve session hooks are installed (sieve setup); other clients record their sieve tool calls.",
       );
     },
   );

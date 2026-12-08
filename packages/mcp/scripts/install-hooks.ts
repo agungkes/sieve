@@ -2,7 +2,7 @@
 /**
  * Non-interactive Claude Code install for one project: the PreToolUse hook and the CLAUDE.md rules.
  *   bun run setup:hooks /path/to/project
- * For MCP config, other agents or user scope use `sieve-mcp setup`. Safe to rerun.
+ * For MCP config, other agents or user scope use `sieve setup`. Safe to rerun.
  */
 import { join, resolve } from "node:path";
 import { applyHook, applyRules } from "../src/setup/setup";
