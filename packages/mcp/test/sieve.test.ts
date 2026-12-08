@@ -388,7 +388,7 @@ describe("index location", () => {
     expect(existsSync(projectDbPath(root))).toBe(true);
     expect(existsSync(join(root, ".sieve"))).toBe(false);
     expect(readFileSync(join(projectDbPath(root), "..", "roots.txt"), "utf8").trim()).toBe(root);
-  });
+  }, 30_000); // spawns fresh Bun processes, slow to start on Windows runners
 
   // chmod does not restrict directory writes on Windows, so the failure cannot be provoked there.
   test.skipIf(process.platform === "win32")("a failed move keeps using the old file instead of starting empty", () => {
@@ -483,7 +483,7 @@ describe("project identity", () => {
     expect(recallMemories(afterCommit.db, "git", 5)[0]?.key).toBe("idea");
     expect(readdirSync(join(process.env.SIEVE_HOME!, "projects")).filter((d) => d.startsWith("greenfield-"))).toEqual([projectId(dir)]);
     closeAllProjects();
-  });
+  }, 30_000); // spawns fresh Bun processes, slow to start on Windows runners
 
   test("an index keyed by a commit is never inherited by a different repo at the same path", () => {
     const dir = repo("reused-path");
