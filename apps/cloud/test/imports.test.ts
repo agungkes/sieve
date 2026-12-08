@@ -25,7 +25,7 @@ function violations(file: string, source: string): string[] {
 test("the scan sees the whole tree", () => {
   expect(files.some((f) => f.startsWith("src/client/"))).toBe(true);
   expect(files.some((f) => f.startsWith("src/worker/"))).toBe(true);
-  expect(files).toContain(relative(root, import.meta.path));
+  expect(files).toContain(relative(root, import.meta.path).replaceAll("\\", "/"));
 });
 
 // Fixtures are built from templates so this file itself passes the scan below.
