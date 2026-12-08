@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { AdminLayout } from "@/components/admin-layout";
 import { AppShell, type Crumb } from "@/components/app-shell/app-shell";
 import { Page } from "@/components/page";
+import { PageLoader } from "@/components/page-loader";
 import { ProjectLayout } from "@/components/project-layout";
 import { Failure, Loading } from "@/components/status";
 import { match, navigate, usePath } from "@/lib/router";
@@ -55,7 +56,12 @@ function Router() {
     }
     if (route.access === "superadmin" && !isSuperadmin(user!)) return <NotFoundPage />;
     const RoutePage = route.page;
-    const page = <RoutePage {...params} />;
+    // Inside the layout, so the shell stays on screen while a page's chunk loads; keyed so an error resets per page.
+    const page = (
+      <PageLoader key={route.path} standalone={!route.layout}>
+        <RoutePage {...params} />
+      </PageLoader>
+    );
     if (!route.layout) return page;
     return (
       <AppShell layout={route.layout} slug={params.slug} trail={trail(route, params)}>

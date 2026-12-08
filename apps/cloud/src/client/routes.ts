@@ -1,27 +1,30 @@
 import type { ComponentType } from "react";
-import AdminAuditPage from "@/pages/admin/audit";
-import AdminProjectsPage from "@/pages/admin/projects";
-import AdminUsersPage from "@/pages/admin/users";
-import DevicePage from "@/pages/device";
-import HomePage from "@/pages/home";
-import InvitePage from "@/pages/invite";
-import OAuthConsentPage from "@/pages/oauth/consent";
-import OAuthProjectPage from "@/pages/oauth/project";
-import ProfilePage from "@/pages/profile";
-import ActivityPage from "@/pages/project/activity";
-import ProjectAdminPage from "@/pages/project/admin";
-import AnalyticsPage from "@/pages/project/analytics";
-import MemoriesPage from "@/pages/project/memories";
-import OverviewPage from "@/pages/project/overview";
-import SavingsPage from "@/pages/project/savings";
-import SearchPage from "@/pages/project/search";
-import SessionsPage from "@/pages/project/sessions";
-import SessionPage from "@/pages/project/sessions/session";
-import SettingsPage from "@/pages/project/settings";
-import SourcePage from "@/pages/project/sources/source";
-import ProjectsPage from "@/pages/projects";
-import SignInPage from "@/pages/sign-in";
-import SignUpPage from "@/pages/sign-up";
+import { lazyPage } from "@/components/page-loader";
+
+// Each page is its own chunk, fetched on first visit; main.tsx renders it inside PageLoader.
+const AdminAuditPage = lazyPage(() => import("@/pages/admin/audit"));
+const AdminProjectsPage = lazyPage(() => import("@/pages/admin/projects"));
+const AdminUsersPage = lazyPage(() => import("@/pages/admin/users"));
+const DevicePage = lazyPage(() => import("@/pages/device"));
+const HomePage = lazyPage(() => import("@/pages/home"));
+const InvitePage = lazyPage(() => import("@/pages/invite"));
+const OAuthConsentPage = lazyPage(() => import("@/pages/oauth/consent"));
+const OAuthProjectPage = lazyPage(() => import("@/pages/oauth/project"));
+const ProfilePage = lazyPage(() => import("@/pages/profile"));
+const ActivityPage = lazyPage(() => import("@/pages/project/activity"));
+const ProjectAdminPage = lazyPage(() => import("@/pages/project/admin"));
+const AnalyticsPage = lazyPage(() => import("@/pages/project/analytics"));
+const MemoriesPage = lazyPage(() => import("@/pages/project/memories"));
+const OverviewPage = lazyPage(() => import("@/pages/project/overview"));
+const SavingsPage = lazyPage(() => import("@/pages/project/savings"));
+const SearchPage = lazyPage(() => import("@/pages/project/search"));
+const SessionsPage = lazyPage(() => import("@/pages/project/sessions"));
+const SessionPage = lazyPage(() => import("@/pages/project/sessions/session"));
+const SettingsPage = lazyPage(() => import("@/pages/project/settings"));
+const SourcePage = lazyPage(() => import("@/pages/project/sources/source"));
+const ProjectsPage = lazyPage(() => import("@/pages/projects"));
+const SignInPage = lazyPage(() => import("@/pages/sign-in"));
+const SignUpPage = lazyPage(() => import("@/pages/sign-up"));
 
 /**
  * guest: signed-out only (signed-in users go home). any: both. user: needs a session, else /sign-in?next=.
