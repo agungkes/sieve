@@ -6,7 +6,7 @@ import { redact } from "./redact";
 
 /** Largest body stored on an event; anything longer is indexed in full and referenced by source id. */
 export const EVENT_BODY_BYTES = 4096;
-export const DEFAULT_SESSION_DAYS = 30;
+export const DEFAULT_SESSION_DAYS = 365;
 
 export type EventKind = "prompt" | "cmd" | "edit" | "toolerr" | "index" | "decision" | "memory" | "tool" | "steer";
 
