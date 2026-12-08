@@ -65,6 +65,35 @@ async function readCapped(res: Response): Promise<{ body: string; truncated: boo
   return { body: parts.map((p) => decoder.decode(p, { stream: true })).join("") + decoder.decode(), truncated };
 }
 
+const CIMD_TIMEOUT_MS = 5_000;
+// The cimd plugin caps metadata documents at 5 KB and JWKS at 64 KiB while streaming; this refuses larger ones up front.
+const CIMD_MAX_BYTES = 64 * 1024;
+
+/**
+ * Transport for the cimd plugin (Client ID Metadata Documents and their jwks_uri). The plugin asks for a transport
+ * that resolves the host once, rejects special-use addresses, pins the approved address and refuses redirects.
+ * What a Worker can do: HTTPS only, GET/HEAD only, every DNS answer (over DoH) and IP literal checked with
+ * isBlockedIp, redirects returned unfollowed (the plugin rejects them), a 5 s budget and a size cap.
+ * What it cannot: Workers fetch has no resolve-and-connect API, so the connection resolves the host again and a
+ * rebinding host could answer differently between check and connect. Workers fetch cannot reach private networks
+ * or the Worker's own internals, which is what limits that gap. isBlockedIp covers loopback, private, link-local,
+ * CGNAT, multicast and reserved ranges, not every RFC 6890 block (documentation and benchmarking nets, NAT64).
+ */
+export async function fetchClientMetadataResource(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const request = new Request(input, init);
+  const url = new URL(request.url);
+  if (url.protocol !== "https:") throw new TypeError("client metadata must be fetched over HTTPS");
+  if (request.method !== "GET" && request.method !== "HEAD") throw new TypeError("client metadata supports only GET and HEAD");
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(CIMD_TIMEOUT_MS)]);
+  await assertPublicUrl(url, signal);
+  const res = await fetch(url, { method: request.method, headers: request.headers, redirect: "manual", signal });
+  if (Number(res.headers.get("content-length") ?? 0) > CIMD_MAX_BYTES) {
+    await res.body?.cancel();
+    throw new TypeError("client metadata response is too large");
+  }
+  return res;
+}
+
 /** GET with every redirect hop re-checked by assertPublicUrl, a 15 s budget for the whole chain and a 10 MB body cap. */
 export async function safeFetch(raw: string): Promise<FetchedPage> {
   const signal = AbortSignal.timeout(TIMEOUT_MS);

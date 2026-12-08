@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { assertPublicUrl, safeFetch } from "@worker/lib/fetch";
+import { assertPublicUrl, fetchClientMetadataResource, safeFetch } from "@worker/lib/fetch";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -73,5 +73,41 @@ describe("SSRF guard", () => {
       body: "<h1>Docs</h1>",
       truncated: false,
     });
+  });
+});
+
+describe("CIMD metadata transport", () => {
+  const doc = "https://client.example/oauth/metadata.json";
+
+  test("refuses http URLs and methods other than GET and HEAD before any lookup", async () => {
+    const seen = stubFetch({});
+    await expect(fetchClientMetadataResource("http://client.example/oauth/metadata.json")).rejects.toThrow("HTTPS");
+    await expect(fetchClientMetadataResource(doc, { method: "POST" })).rejects.toThrow("GET and HEAD");
+    expect(seen).toEqual([]);
+  });
+
+  test("refuses private IP literals and hosts whose DNS answers are private", async () => {
+    stubFetch({ "client.example": ["93.184.215.14", "10.1.2.3"] });
+    await expect(fetchClientMetadataResource(doc)).rejects.toThrow("Blocked private address 10.1.2.3");
+    stubFetch({});
+    await expect(fetchClientMetadataResource("https://169.254.169.254/latest")).rejects.toThrow("169.254.169.254");
+    await expect(fetchClientMetadataResource("https://[fd00::1]/doc.json")).rejects.toThrow("Blocked private address");
+  });
+
+  test("returns a redirect without following it, and refuses oversized responses", async () => {
+    const seen = stubFetch(
+      { "client.example": ["93.184.215.14"] },
+      { [doc]: new Response(null, { status: 302, headers: { location: "https://169.254.169.254/" } }) },
+    );
+    expect((await fetchClientMetadataResource(doc)).status).toBe(302);
+    expect(seen.filter((u) => !u.startsWith("https://cloudflare-dns.com"))).toEqual([doc]);
+
+    stubFetch({ "client.example": ["93.184.215.14"] }, { [doc]: new Response("x", { headers: { "content-length": String(1024 * 1024) } }) });
+    await expect(fetchClientMetadataResource(doc)).rejects.toThrow("too large");
+  });
+
+  test("fetches a public document", async () => {
+    stubFetch({ "client.example": ["93.184.215.14"] }, { [doc]: Response.json({ client_id: doc }) });
+    expect(await (await fetchClientMetadataResource(doc)).json()).toEqual({ client_id: doc });
   });
 });

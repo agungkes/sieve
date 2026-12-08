@@ -21,3 +21,8 @@ for (const path of [
   authRoutes.all(path, (c) => c.notFound());
 }
 authRoutes.on(["GET", "POST"], "/api/auth/*", (c) => createAuth(c.env).handler(c.req.raw));
+// OAuth discovery for /mcp: RFC 8414 metadata at the issuer-inserted path (issuer = /api/auth) and RFC 9728
+// protected resource metadata; better-auth's mcp plugin answers them outside its base path.
+for (const path of ["/.well-known/oauth-authorization-server/*", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/*"]) {
+  authRoutes.get(path, (c) => createAuth(c.env).handler(c.req.raw));
+}

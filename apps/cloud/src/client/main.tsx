@@ -6,6 +6,7 @@ import { Page } from "@/components/page";
 import { ProjectLayout } from "@/components/project-layout";
 import { Failure, Loading } from "@/components/status";
 import { match, navigate, usePath } from "@/lib/router";
+import { signedOAuthQuery } from "@/lib/oauth";
 import { isSuperadmin, SessionProvider, useSession } from "@/lib/session";
 import NotFoundPage from "@/pages/not-found";
 import { type Route, routes } from "@/routes";
@@ -47,7 +48,8 @@ function Router() {
     const params = match(route.path, path);
     if (!params) continue;
     if ("redirect" in route) return <Redirect to={route.redirect(params)} />;
-    if (route.access === "guest" && user) return <Redirect to="/" />;
+    // An MCP client's authorization can ask a signed-in user to sign in again (prompt=login, max_age).
+    if (route.access === "guest" && user && !signedOAuthQuery()) return <Redirect to="/" />;
     if ((route.access === "user" || route.access === "superadmin") && !user) {
       return <Redirect to={`/sign-in?next=${encodeURIComponent(path + location.search + location.hash)}`} />;
     }

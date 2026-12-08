@@ -5,6 +5,8 @@ import AdminUsersPage from "@/pages/admin/users";
 import DevicePage from "@/pages/device";
 import HomePage from "@/pages/home";
 import InvitePage from "@/pages/invite";
+import OAuthConsentPage from "@/pages/oauth/consent";
+import OAuthProjectPage from "@/pages/oauth/project";
 import ProfilePage from "@/pages/profile";
 import ActivityPage from "@/pages/project/activity";
 import ProjectAdminPage from "@/pages/project/admin";
@@ -45,6 +47,9 @@ export const routes: Route[] = [
   { path: "/sign-up", page: SignUpPage, access: "guest" },
   { path: "/invite/:id", page: InvitePage, access: "any" },
   { path: "/device", page: DevicePage, access: "any" },
+  // Remote MCP sign-in (better-auth's mcp plugin): pick the project, then approve the client.
+  { path: "/oauth/project", page: OAuthProjectPage, access: "user" },
+  { path: "/oauth/consent", page: OAuthConsentPage, access: "user" },
   { path: "/profile", page: ProfilePage, access: "user", layout: "shell", title: "Profile" },
   { path: "/projects", page: ProjectsPage, access: "user", layout: "shell", title: "Projects" },
   { path: "/projects/:slug", redirect: ({ slug }) => project(slug!, "overview") },

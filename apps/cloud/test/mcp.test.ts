@@ -150,14 +150,16 @@ describe("remote MCP", () => {
     expect(stats.result.content[0].text).toContain("cloud sync: Connected (remote MCP), project p");
   });
 
-  test("401 without a key, 405 for GET and DELETE", async () => {
+  test("401 without credentials (OAuth challenge, see oauth.test.ts) or with an unknown key, 405 for GET and DELETE", async () => {
     const env = createTestEnv();
-    const post = await app.fetch(
-      new Request(URL_, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
-      env,
-    );
-    expect(post.status).toBe(401);
-    expect(await post.json()).toEqual({ error: "missing, unknown or revoked API key" });
+    const post = (headers: Record<string, string>) =>
+      app.fetch(new Request(URL_, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: "{}" }), env);
+    const anonymous = await post({});
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.headers.get("www-authenticate")).toContain("resource_metadata=");
+    const unknown = await post({ authorization: "Bearer sk_sieve_unknown" });
+    expect(unknown.status).toBe(401);
+    expect(await unknown.json()).toEqual({ error: "missing, unknown or revoked API key" });
     expect((await app.fetch(new Request(URL_), env)).status).toBe(405);
     expect((await app.fetch(new Request(URL_, { method: "DELETE" }), env)).status).toBe(405);
   });

@@ -24,8 +24,8 @@ src/
     env.ts                   bindings, vars and secrets
     routes/                  one module per route group
       sync.ts                /v1/sync/* (push, pull, search)
-      mcp.ts                 /mcp
-      auth.ts                /api/auth/* (better-auth) and /api/signup-policy
+      mcp.ts                 /mcp (project API keys or OAuth access tokens)
+      auth.ts                /api/auth/* (better-auth), OAuth discovery under /.well-known/*, /api/signup-policy
       invitations.ts         /api/invitations/*
       projects.ts            /api/projects/* (console data, keys, invitations list)
       admin.ts               /api/admin/* and the super admin gate
@@ -40,6 +40,7 @@ src/
       home/                  /  (opens the last project or the project list)
       sign-in/  sign-up/     /sign-in, /sign-up
       invite/                /invite/:id
+      oauth/project/  oauth/consent/   /oauth/* (remote MCP sign-in: pick the project, approve the client)
       projects/              /projects (list and create)
       project/memories/      /projects/:slug/memories
       project/sources/       /projects/:slug/sources and /projects/:slug/sources/:sourceId
@@ -266,6 +267,7 @@ This makes that user owner, and only works while the project has no members, so 
 | `0004_teams.sql` | Key owner and last use, author columns, and organizations for legacy project ids. |
 | `0005_admin_plugin.sql` | Admin plugin fields: `user.role`, `banned`, `banReason`, `banExpires`, `session.impersonatedBy` (generated). |
 | `0006_platform_admin.sql` | Who accepted each invitation and when, and the `admin_audit` table. |
+| `0011_mcp_oauth.sql` | OAuth for `/mcp` (generated): `jwks` (signing keys, private keys encrypted with `BETTER_AUTH_SECRET`), `oauthClient`, `oauthResource`, `oauthClientResource`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, `oauthClientAssertion`. |
 
 The better-auth migrations are generated, not hand-written. `scripts/auth-schema.ts` applies the existing migrations to an in-memory database first, so after changing better-auth plugins or options the CLI writes only what is missing:
 
@@ -291,7 +293,29 @@ The project always comes from the API key. A `project_id` in the request is opti
 
 ## Remote MCP
 
-`POST /mcp` speaks MCP over Streamable HTTP, statelessly: each request gets a fresh server bound to the key's project and user, so what the agent writes is attributed to the key's owner. Clients on the 2026-07-28 protocol get JSON responses; 2025-era clients are served by the SDK's stateless fallback, which answers with a single SSE event. `GET` and `DELETE /mcp` return 405, and a missing or bad key returns 401.
+`POST /mcp` speaks MCP over Streamable HTTP, statelessly: each request gets a fresh server bound to one project and user, so what the agent writes is attributed to that user. Clients on the 2026-07-28 protocol get JSON responses; 2025-era clients are served by the SDK's stateless fallback, which answers with a single SSE event. `GET` and `DELETE /mcp` return 405.
+
+Two kinds of credentials work, both as `Authorization: Bearer`:
+
+- A project API key (`sk_sieve_...`). An unknown or revoked key returns 401 `{ "error": "missing, unknown or revoked API key" }`.
+- An OAuth access token, so a client needs only the URL and the user signs in through the browser (next section). A request with no credentials, or with a token that fails verification, gets a JSON-RPC 401 with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`, which is how MCP clients find the authorization server.
+
+### OAuth sign-in
+
+better-auth's `mcp()` plugin (`@better-auth/mcp`) makes the Worker the authorization server for `/mcp`, following the MCP authorization spec: OAuth 2.1 authorization code with PKCE (S256 only), RFC 8707 resource indicators and RFC 9728 protected resource metadata. Clients identify themselves with a Client ID Metadata Document (`@better-auth/cimd`, MCP 2026-07-28 profile): the `client_id` is an HTTPS URL whose JSON names the client and its redirect URIs. Dynamic Client Registration is off, and client management over HTTP is refused for everyone (`clientPrivileges`), so CIMD documents are the only way a client comes to exist.
+
+| URL | What it is |
+|---|---|
+| `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp` | Protected resource metadata: `resource` is `<origin of BETTER_AUTH_URL>/mcp`, the authorization server is `<origin>/api/auth`. |
+| `/.well-known/oauth-authorization-server/api/auth` | Authorization server metadata (RFC 8414, issuer-inserted path); `/api/auth/.well-known/openid-configuration` serves the OIDC form. |
+| `/api/auth/oauth2/authorize`, `/api/auth/oauth2/token` | Authorization and token endpoints. |
+| `/api/auth/jwks` | Public keys for the access tokens. |
+
+The browser leg: `/oauth2/authorize` sends a signed-out user to `/sign-in`, whose form forwards the signed query (`oauth_query`) so better-auth resumes the authorization after sign-in or sign-up. Then `/oauth/project` lists the user's projects (better-auth organizations); picking one sets it as the session's active organization and continues. With exactly one project that is already active the picker is skipped; a user with no project is told to create one under `/projects`. `/oauth/consent` shows the name and website the client gives about itself, the host of its `client_id` and of the redirect URI, the chosen project and the requested scopes, with Approve and Deny. Consent is stored per project (`postLogin.consentReferenceId` is the organization id), so approving a client for one project does not approve it for another.
+
+Scopes: `sieve` (required by `/mcp`; it names what the tools can do on the consent page), `offline_access` (refresh tokens), and `openid` and `profile` for clients that always ask for them. Access tokens are JWTs (EdDSA, 1 hour) with `aud` = the `/mcp` resource and the chosen organization id in the `sieve_project` claim (`customAccessTokenClaims`). `/mcp` verifies the token locally (`requireMcpAuth`: signature, issuer, audience, expiry, DPoP when bound), then looks the project up in one query that also requires the user to still be a member and not banned, as for API keys. Removal or a ban returns a JSON-RPC 403 on the next request. Refresh tokens keep the project.
+
+Client ID Metadata Documents are fetched through `fetchClientMetadataResource` in `src/worker/lib/fetch.ts`: HTTPS only, GET and HEAD only, every IP literal and DNS-over-HTTPS answer checked as for `sieve_index`, redirects returned unfollowed (the plugin rejects them), 5 seconds and 64 KiB at most (the plugin also caps documents at 5 KB). The plugin asks for a transport that pins the checked address; Workers `fetch` cannot, see "Limits and open ends".
 
 DNS-rebinding protection: the SDK's `createMcpHandler` checks neither `Host` nor `Origin`, so `/mcp` runs the SDK's `validateHostHeader` and `validateOriginHeader` before the key is looked up (`src/worker/routes/mcp.ts`). Allowed hostnames are the one in `BETTER_AUTH_URL` and every origin in `TRUSTED_ORIGINS`, plus `localhost`, `127.0.0.1` and `[::1]` when `BETTER_AUTH_URL` itself is local. Anything else gets a JSON-RPC 403. Requests without an `Origin` header (Claude Code, Cursor, Gemini CLI) pass the origin check. If the Worker answers on more than one hostname (for example both `*.workers.dev` and a custom domain), list the extra ones in `TRUSTED_ORIGINS`.
 
@@ -311,7 +335,17 @@ URL fetches only allow `http` and `https`, reject IP-literal hosts in private, l
 
 ### Client configuration
 
-Create a key in the console (API keys tab) and export it as `SIEVE_API_KEY` in the shell that starts the client.
+A client that supports OAuth with Client ID Metadata Documents needs only the URL; it opens the browser for sign-in the first time. For Claude Code (`.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "sieve": { "type": "http", "url": "https://sieve-cloud.<account>.workers.dev/mcp" }
+  }
+}
+```
+
+Whether a given client release supports CIMD has not been verified here, and `sieve setup` still writes the API-key form below. Clients without CIMD support keep using API keys: create a key in the console (API keys tab) and export it as `SIEVE_API_KEY` in the shell that starts the client.
 
 Claude Code (`.mcp.json`):
 
@@ -390,8 +424,9 @@ Design status: there is no `DESIGN.md`, so the console is a **draft without dire
 | `test/worker.test.ts` | Sync API: auth, project isolation, push, pull paging, search. |
 | `test/contract.test.ts` | Starts the Worker on a local port and syncs two `@agungkes/sieve` instances through it. |
 | `test/mcp.test.ts` | `/mcp` through the MCP SDK client: tool list, remember and recall, index and search, stats, project isolation, a 2025-era JSON-RPC client, 401 and 405. |
+| `test/oauth.test.ts` | OAuth on `/mcp` with a CIMD client served by a test double (`CIMD_FETCH`): sign-in resuming the authorization, project picker, consent, token exchange with `resource`, `tools/list` with the access token, refresh, consent per project, removal and ban, the 401 challenge and discovery documents, API keys unchanged, no client registration over HTTP. |
 | `test/shared.test.ts` | Shared tables filled and deduped by push, the D1 query budget for a full push, the 0002 backfill. |
-| `test/fetch.test.ts` | SSRF guard: private IP literals, hostnames resolving to private IPs (stubbed DNS), schemes, redirect hops. |
+| `test/fetch.test.ts` | SSRF guard: private IP literals, hostnames resolving to private IPs (stubbed DNS), schemes, redirect hops; the CIMD transport's refusals (http, other methods, private addresses, redirects, size). |
 | `test/admin.test.ts` | Super admin: CLI grant, list and revoke; 404 for everyone else on every admin route; no self-promotion over HTTP and no impersonation; no project content for super admins outside their own projects; ban signs out, refuses sign-in and stops keys, unban restores them; sessions revoked; audit entries; typed-id project deletion; no admin response contains memory or chunk text, payloads, key labels, plaintext keys or hashes. |
 | `test/teams.test.ts` | Sign-up policy (open by default, invite-only with `ALLOW_SIGNUP="false"`), password storage, rate limiting, invitations (another email holding the link joins, label shown, reused, expired, revoked, unknown, already a member, closed better-auth routes), the role matrix for every console route and membership action, origin checks, project deletion, keys (plaintext once, hash only, revocation, removal, leaving), attribution, legacy migration, claim and legacy keys, schema parity with better-auth. |
 
@@ -405,4 +440,5 @@ Design status: there is no `DESIGN.md`, so the console is a **draft without dire
 - No deletes for memories or shared sources: forgetting is not part of the protocol yet, and the event log grows without compaction. Deleting a whole project does delete its data.
 - Shared-chunk FTS matches across all projects before filtering by project; fine at small scale, worth partitioning if one project grows large.
 - `sieve_index` URL fetches: the DNS-over-HTTPS check and the Worker's own `fetch` resolve separately, and Workers cannot pin the checked address, so a host that changes its DNS answer between the two (DNS rebinding) is not fully covered. The impact is small because outbound fetches from Workers cannot reach private or loopback addresses anyway. The local server closes this gap by checking inside the socket's DNS lookup.
-- The Worker build is minified with source maps (`environments.sieve_cloud.build` in `vite.config.ts`; Vite leaves Worker builds unminified by default) and `upload_source_maps` sends the maps to Cloudflare so stack traces stay readable. The whole Worker is about 1.18 MB (306 KB gzipped), mostly better-auth, kysely, the MCP SDK and zod; the free-plan limit is 3 MB compressed. better-auth lazy-loads adapters for Bun SQLite, Node SQLite and an in-memory store, which a D1-only Worker never uses; a small Vite plugin in `vite.config.ts` replaces them with a stub that throws if reached.
+- OAuth on `/mcp`: the CIMD transport has the same DNS gap as `sieve_index` (no address pinning on Workers), and `isBlockedIp` does not list every RFC 6890 block (documentation and benchmarking ranges, NAT64). better-auth also checks the `client_id` and `jwks_uri` hosts against special-use names and literals before fetching. Access tokens are verified locally, so signing out of the console does not end them before they expire (1 hour); removal from the project and bans do, on the next request. The consent page does not show `logo_uri` (better-auth never fetches it, and hotlinking a client-chosen image is unsafe). No CORS headers are sent, so browser-based MCP clients on other origins cannot use the token endpoint. Measured D1 queries in tests: about 12 for `/oauth2/authorize`, 15 for consent, 24 for the code exchange, 17 for a refresh and 3 for an OAuth `/mcp` call, plus the tool's own queries.
+- The Worker build is minified with source maps (`environments.sieve_cloud.build` in `vite.config.ts`; Vite leaves Worker builds unminified by default) and `upload_source_maps` sends the maps to Cloudflare so stack traces stay readable. The whole Worker is about 1.46 MB (383 KB gzipped), mostly better-auth (with the OAuth provider plugins), kysely, the MCP SDK and zod; the free-plan limit is 3 MB compressed. better-auth lazy-loads adapters for Bun SQLite, Node SQLite and an in-memory store, which a D1-only Worker never uses; a small Vite plugin in `vite.config.ts` replaces them with a stub that throws if reached.

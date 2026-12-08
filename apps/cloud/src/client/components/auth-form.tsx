@@ -4,6 +4,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ApiError, auth } from "@/lib/api";
+import { type OAuthStep, signedOAuthQuery } from "@/lib/oauth";
 import { useSession } from "@/lib/session";
 
 /** Sign-in or sign-up form, used by /sign-in, /sign-up and the signed-out invite page. */
@@ -25,12 +26,14 @@ export function AuthForm({ mode, invitationId, onSignedIn }: { mode: "in" | "up"
     if (!/^\S+@\S+$/.test(email.trim())) return setError("Enter the email address you use for sieve.");
     if (password.length < 8) return setError("The password needs at least 8 characters.");
     setBusy(true);
+    // Reached from /oauth2/authorize: better-auth resumes the authorization once the session exists.
+    const oauthQuery = signedOAuthQuery();
+    const resume = oauthQuery ? { oauth_query: oauthQuery } : {};
     try {
-      if (signingUp) {
-        await auth("/sign-up/email", { name: name.trim(), email: email.trim(), password }, invitationId ? { "x-sieve-invitation": invitationId } : undefined);
-      } else {
-        await auth("/sign-in/email", { email: email.trim(), password });
-      }
+      const res: OAuthStep = signingUp
+        ? await auth("/sign-up/email", { name: name.trim(), email: email.trim(), password, ...resume }, invitationId ? { "x-sieve-invitation": invitationId } : undefined)
+        : await auth("/sign-in/email", { email: email.trim(), password, ...resume });
+      if (oauthQuery && res.redirect && res.url) return location.assign(res.url);
       onSignedIn();
     } catch (err) {
       setError(err instanceof ApiError && err.status === 401 ? "That email and password do not match an account." : (err as Error).message);

@@ -1,7 +1,9 @@
 import { projectIdSchema } from "@agungkes/sieve-core";
+import { cimd } from "@better-auth/cimd";
+import { mcp } from "@better-auth/mcp";
 import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
-import { admin, organization } from "better-auth/plugins";
+import { admin, jwt, organization } from "better-auth/plugins";
 import { bearer } from "better-auth/plugins/bearer";
 import { deviceAuthorization } from "better-auth/plugins/device-authorization";
 import { createAccessControl } from "better-auth/plugins/access";
@@ -9,6 +11,7 @@ import { defaultStatements } from "better-auth/plugins/admin/access";
 import type { Env } from "@worker/env";
 import { hashPassword, verifyPassword } from "./password";
 import { deleteProjectData } from "@worker/db/store";
+import { fetchClientMetadataResource } from "@worker/lib/fetch";
 
 /** Header the console sends on sign-up from an invite link; the hook below checks it against the invitation. */
 export const INVITATION_HEADER = "x-sieve-invitation";
@@ -28,6 +31,17 @@ export const signupPolicy = (env: Env): SignupPolicy => (env.ALLOW_SIGNUP === "f
 /** Platform role on the user row (admin plugin). Distinct from the project roles owner/admin/member. */
 export const SUPERADMIN = "superadmin";
 export const isSuperadmin = (role: unknown) => typeof role === "string" && role.split(",").includes(SUPERADMIN);
+
+/** The protected resource MCP OAuth tokens are bound to (their `aud`). */
+export const mcpResource = (env: Env) => `${new URL(env.BETTER_AUTH_URL).origin}/mcp`;
+/** Scope /mcp requires. Tokens are already bound to one project and to /mcp; the scope is what consent names. */
+export const MCP_SCOPE = "sieve";
+/** Access-token claim with the organization id the user picked on /oauth/project. */
+export const PROJECT_CLAIM = "sieve_project";
+
+// One per isolate: the plugin keeps its metadata cache and fetch budgets in memory, and createAuth runs per request.
+const cimdOptions = { metadataProfile: "mcp-2026-07-28" } as const;
+const guardedCimd = cimd({ ...cimdOptions, fetchClientMetadataResource });
 
 // The invite link is the credential, not the email: without email verification anyone can register any address.
 async function assertSignupAllowed(env: Env, invitationId: string | null | undefined): Promise<void> {
@@ -61,6 +75,8 @@ export function createAuth(env: Env) {
     baseURL: env.BETTER_AUTH_URL,
     basePath: "/api/auth",
     trustedOrigins: trustedOrigins(env),
+    // The jwt plugin's session-JWT route: OAuth access tokens share its signing key, so session JWTs must not exist.
+    disabledPaths: ["/token"],
     emailAndPassword: { enabled: true, password: { hash: hashPassword, verify: verifyPassword } },
     // Database storage so every isolate shares one counter; the in-memory default resets per isolate.
     rateLimit: { enabled: true, storage: "database" },
@@ -107,6 +123,39 @@ export function createAuth(env: Env) {
           afterDeleteOrganization: async ({ organization }) => deleteProjectData(env.DB, organization.id),
         },
       }),
+      // Signing keys (and /jwks) for the OAuth access tokens below.
+      jwt({ disableSettingJwtHeader: true }),
+      // OAuth for remote MCP clients: authorization code + PKCE, clients identified by CIMD only (no registration).
+      mcp({
+        resource: mcpResource(env),
+        loginPage: "/sign-in",
+        consentPage: "/oauth/consent",
+        scopes: ["openid", "profile", "offline_access", MCP_SCOPE],
+        grantTypes: ["authorization_code", "refresh_token"],
+        // Every token serves one project: the user picks it after signing in, and consent is stored per project.
+        postLogin: {
+          page: "/oauth/project",
+          shouldRedirect: async ({ user, session, isContinuation }) => {
+            const active = (session.activeOrganizationId as string | null | undefined) ?? "";
+            const row = await env.DB.prepare("SELECT count(*) AS n, coalesce(sum(organizationId = ?), 0) AS active FROM member WHERE userId = ?")
+              .bind(active, user.id)
+              .first<{ n: number; active: number }>();
+            if (!row?.active) return true;
+            return !isContinuation && row.n > 1;
+          },
+          consentReferenceId: ({ session }) => {
+            const active = session.activeOrganizationId as string | null | undefined;
+            if (!active) throw new APIError("BAD_REQUEST", { message: "Pick a project first." });
+            return active;
+          },
+        },
+        customAccessTokenClaims: ({ referenceId }) => (referenceId ? { [PROJECT_CLAIM]: referenceId } : {}),
+        // Nobody manages OAuth clients or resources over HTTP: clients come from CIMD documents.
+        clientPrivileges: () => false,
+        resourcePrivileges: () => false,
+      }),
+      // Tests inject a function; a deployed var is always a string, so it can never replace the guarded fetch.
+      typeof env.CIMD_FETCH === "function" ? cimd({ ...cimdOptions, fetchClientMetadataResource: env.CIMD_FETCH }) : guardedCimd,
     ],
   });
 }
