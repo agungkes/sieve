@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { countProcessed } from "./metrics";
 
 export const ROOT = resolve(process.env.SIEVE_ROOT ?? process.cwd());
 
@@ -20,7 +21,9 @@ export function resolveInRoot(path: string, root = ROOT): string {
 }
 
 export async function read(path: string): Promise<string> {
-  return Bun.file(resolveInRoot(path)).text();
+  const text = await Bun.file(resolveInRoot(path)).text();
+  countProcessed(text);
+  return text;
 }
 
 /**
@@ -28,6 +31,11 @@ export async function read(path: string): Promise<string> {
  * that skips node_modules, .git and .sieve. `.env*` files are left out in both cases.
  */
 export async function listFiles(pattern = "**/*"): Promise<string[]> {
+  return counted(await projectFiles(pattern));
+}
+
+// Uncounted listing for grep, which only reports what it matched.
+async function projectFiles(pattern: string): Promise<string[]> {
   const glob = new Bun.Glob(pattern);
   const out = await gitOrNull(["ls-files", "-co", "--exclude-standard"]);
   if (out !== null) {
@@ -60,7 +68,7 @@ export async function grep(pattern: string, opts: GrepOptions = {}): Promise<Gre
   const re = new RegExp(source, opts.ignoreCase ? "i" : "");
   const max = opts.maxResults ?? 200;
   const matches: GrepMatch[] = [];
-  for (const file of await listFiles(opts.glob)) {
+  for (const file of await projectFiles(opts.glob ?? "**/*")) {
     const f = Bun.file(join(ROOT, file));
     if (f.size > MAX_GREP_FILE_BYTES) continue;
     const text = await f.text();
@@ -69,11 +77,20 @@ export async function grep(pattern: string, opts: GrepOptions = {}): Promise<Gre
     for (let i = 0; i < lines.length; i++) {
       if (!re.test(lines[i]!)) continue;
       matches.push({ file, line: i + 1, text: lines[i]!.slice(0, 300) });
-      if (matches.length >= max) return matches;
+      if (matches.length >= max) return countedMatches(matches);
     }
   }
-  return matches;
+  return countedMatches(matches);
 }
+
+const counted = (files: string[]) => {
+  countProcessed(files.join("\n"));
+  return files;
+};
+const countedMatches = (matches: GrepMatch[]) => {
+  countProcessed(matches.map((m) => `${m.file}:${m.line}:${m.text}`).join("\n"));
+  return matches;
+};
 
 async function git(args: string[]): Promise<string> {
   const proc = Bun.spawn(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
@@ -109,6 +126,7 @@ export async function gitLog(opts: { limit?: number; path?: string; since?: stri
   if (opts.since) args.push(`--since=${opts.since}`);
   if (opts.path) args.push("--", opts.path);
   const out = (await gitOrNull(args)) ?? "";
+  countProcessed(out);
   return out
     .split("\n")
     .filter(Boolean)
@@ -128,6 +146,7 @@ export interface GitStatus {
 export async function gitStatus(): Promise<GitStatus> {
   const out = await gitOrNull(["status", "--porcelain=v1", "-b"]);
   if (out === null) return { isRepo: false, branch: "", files: [] };
+  countProcessed(out);
   const [head = "", ...rest] = out.split("\n");
   return {
     isRepo: true,
@@ -141,5 +160,7 @@ export async function gitDiff(opts: { staged?: boolean; stat?: boolean; path?: s
   if (opts.staged) args.push("--staged");
   if (opts.stat) args.push("--stat");
   if (opts.path) args.push("--", opts.path);
-  return (await gitOrNull(args)) ?? "";
+  const out = (await gitOrNull(args)) ?? "";
+  countProcessed(out);
+  return out;
 }

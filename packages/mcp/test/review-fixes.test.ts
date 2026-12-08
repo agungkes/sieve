@@ -92,7 +92,7 @@ describe("tools end to end", () => {
       expect((await call("sieve_search", { query: "rollback" })).content[0]!.text).toContain("runbook");
       expect((await call("sieve_search", {})).isError).toBe(true);
       expect((await call("sieve_batch", { commands: ["echo needle-in-output"], query: "needle" })).content[0]!.text).toContain("needle-in-output");
-      expect((await call("sieve_stats", {})).content[0]!.text).toContain("counts tool output only");
+      expect((await call("sieve_stats", {})).content[0]!.text).toContain("counts what sieve can see");
     } finally {
       await client.close();
     }
@@ -134,5 +134,50 @@ describe("python in sieve_execute", () => {
     expect(executionLabel("python", "import json\nfrom pathlib import Path\nrows = load()")).toBe("python (3 lines): rows = load()");
     expect(executionLabel("python", "#!/usr/bin/env python3\n# parse the access log\nprint(1)")).toBe("python: parse the access log");
   });
+});
+
+describe("code mode measurement", () => {
+  test("bytes read through sdk are reported; plain scripts report none", async () => {
+    const root = tempDir();
+    writeFileSync(join(root, "big.txt"), "x".repeat(50_000));
+    const viaSdk = await runCode("typescript", 'const t = await sdk.fs.read("big.txt"); console.log(t.length)', { root, env: forwardedEnv() });
+    expect(viaSdk.stdout.trim()).toBe("50000");
+    expect(viaSdk.sdkBytes).toBe(50_000);
+    const plain = await runCode("typescript", "console.log(1 + 1)", { root, env: forwardedEnv() });
+    expect(plain.sdkBytes).toBe(0);
+    const grep = await runCode("typescript", 'console.log((await sdk.fs.grep("x{3}", { maxResults: 1 })).length)', { root, env: forwardedEnv() });
+    expect(grep.sdkBytes).toBeGreaterThan(0);
+    expect(grep.sdkBytes).toBeLessThan(400);
+  });
+
+  test("sieve_stats adds code mode to the total kept out of context", async () => {
+    const root = tempDir();
+    writeFileSync(join(root, "data.json"), JSON.stringify(Array.from({ length: 2000 }, (_, i) => ({ id: i, open: i % 3 === 0 }))));
+    const client = new Client({ name: "t", version: "0" });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ["run", join(import.meta.dir, "../src/index.ts")],
+        env: { ...(process.env as Record<string, string>), SIEVE_NO_DAEMON: "1", SIEVE_ROOT: root },
+      }),
+    );
+    const call = async (name: string, args: Record<string, unknown>) =>
+      ((await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> }).content[0]!.text;
+    try {
+      const out = await call("sieve_execute", {
+        language: "typescript",
+        code: 'const rows = JSON.parse(await sdk.fs.read("data.json")); console.log(rows.filter((r) => r.open).length)',
+      });
+      expect(out).toContain("667");
+      const stats = await call("sieve_stats", {});
+      const bytes = (label: string) => Number(new RegExp(`${label}\\s+([\\d,]+) bytes`).exec(stats)![1]!.replaceAll(",", ""));
+      expect(bytes("read by sdk")).toBeGreaterThan(40_000);
+      expect(bytes("printed")).toBeLessThan(100);
+      expect(bytes("total")).toBeGreaterThan(40_000);
+      expect(stats).toMatch(/\d+\.\d% of what would have reached the context/);
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
 });
 

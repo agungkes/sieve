@@ -5,7 +5,7 @@ import { byteLen, formatMemories, htmlToMarkdown, truncateBytes } from "@sieve/c
 import { EVENT_BODY_BYTES, recordEvent } from "./session/events";
 import { redact } from "./session/redact";
 import { describeEvent, latestSession, summarizeSession } from "./session/summary";
-import { getStats, recordSavings } from "./db/client";
+import { getStats, recordSandbox, recordSavings } from "./db/client";
 import { formatHits, indexContent, readSource, search } from "./db/fts";
 import { recallMemories, upsertMemory } from "./db/memory";
 import { discover } from "./registry/capabilities";
@@ -168,7 +168,9 @@ export function createSieveServer(project: Project): McpServer {
     tool(async (args: { language: "typescript" | "javascript" | "python" | "shell"; code: string; intent?: string; timeout_ms?: number }) => {
       const timeout = args.timeout_ms ?? DEFAULT_TIMEOUT_MS;
       const result = await runCode(args.language, args.code, { root, env, timeoutMs: timeout });
-      return sieve(formatRun(result, timeout), executionLabel(args.language, args.code, args.intent), args.intent);
+      const output = formatRun(result, timeout);
+      if (result.sdkBytes) recordSandbox(db, result.sdkBytes, byteLen(output));
+      return sieve(output, executionLabel(args.language, args.code, args.intent), args.intent);
     }),
   );
 
@@ -293,24 +295,34 @@ export function createSieveServer(project: Project): McpServer {
 
   server.registerTool(
     "sieve_stats",
-    { description: "Bytes intercepted vs bytes sent to context, with estimated tokens saved (bytes / 4).", inputSchema: z.object({}) },
+    {
+      description:
+        "What sieve kept out of the context: large tool output it indexed instead of returning, and data sieve_execute scripts read through sdk but did not print. Bytes and estimated tokens (bytes / 4).",
+      inputSchema: z.object({}),
+    },
     tool(() => {
       const s = getStats(db);
-      const saved = Math.max(0, s.raw - s.sent);
-      const ratio = s.raw ? saved / s.raw : 0;
+      const outputSaved = Math.max(0, s.raw - s.sent);
+      const codeSaved = Math.max(0, s.sandboxProcessed - s.sandboxPrinted);
+      // Without sieve the model would have seen the full outputs, and the sdk data instead of what scripts printed.
+      const without = s.raw - s.sandboxPrinted + s.sandboxProcessed;
+      const kept = outputSaved + codeSaved;
+      const ratio = without > 0 ? kept / without : 0;
       const width = 30;
       const filled = Math.round(ratio * width);
       const fmt = (n: number) => n.toLocaleString("en-US");
-      const row = (name: string, bytes: number) =>
-        `${name.padEnd(12)} ${fmt(bytes).padStart(14)} bytes  ~${fmt(Math.round(bytes / 4))} tokens`;
+      const row = (group: string, name: string, bytes: number) =>
+        `${group.padEnd(13)} ${name.padEnd(12)} ${fmt(bytes).padStart(14)} bytes  ~${fmt(Math.round(bytes / 4))} tokens`;
       return [
         "sieve savings",
-        row("intercepted", s.raw),
-        row("sent", s.sent),
-        row("saved", saved),
-        `[${"#".repeat(filled)}${".".repeat(width - filled)}] ${(ratio * 100).toFixed(1)}%`,
+        row("output sieve", "intercepted", s.raw),
+        row("", "sent", s.sent),
+        row("code mode", "read by sdk", s.sandboxProcessed),
+        row("", "printed", s.sandboxPrinted),
+        row("kept out", "total", kept),
+        `[${"#".repeat(filled)}${".".repeat(width - filled)}] ${(ratio * 100).toFixed(1)}% of what would have reached the context`,
         `index: ${fmt(s.sources)} sources, ${fmt(s.chunks)} chunks`,
-        "counts tool output only: data a sieve_execute script reads and filters never reaches the context and is not included",
+        "counts what sieve can see: tool output, and data scripts read through sdk (not Bun.file, Python or shell reads, nor smaller tool lists)",
         formatSyncStatus(sync.status()),
       ].join("\n");
     }),

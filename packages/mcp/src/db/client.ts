@@ -100,9 +100,22 @@ export function recordSavings(db: Database, raw: number, sent: number): void {
   })();
 }
 
+/** Code mode: what sdk calls handed to a script versus what the script printed (only runs that used the sdk). */
+export function recordSandbox(db: Database, processed: number, printed: number): void {
+  const up = db.prepare(
+    "INSERT INTO metrics (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = value + excluded.value",
+  );
+  db.transaction(() => {
+    up.run("sandbox_bytes_processed", processed);
+    up.run("sandbox_bytes_printed", printed);
+  })();
+}
+
 export interface Stats {
   raw: number;
   sent: number;
+  sandboxProcessed: number;
+  sandboxPrinted: number;
   sources: number;
   chunks: number;
 }
@@ -114,6 +127,8 @@ export function getStats(db: Database): Stats {
   return {
     raw: metric("raw_bytes_intercepted"),
     sent: metric("bytes_sent_to_context"),
+    sandboxProcessed: metric("sandbox_bytes_processed"),
+    sandboxPrinted: metric("sandbox_bytes_printed"),
     sources: count("sources"),
     chunks: count("chunks"),
   };

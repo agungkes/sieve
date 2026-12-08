@@ -41,6 +41,8 @@ export interface RunResult {
   timedOut: boolean;
   truncated: boolean;
   durationMs: number;
+  /** Bytes the script read through `sdk` (TypeScript/JavaScript only). */
+  sdkBytes?: number;
 }
 
 const SYNC_VARS = ["SIEVE_CLOUD_URL", "SIEVE_API_KEY", "SIEVE_PROJECT_ID", "SIEVE_ENV_ALLOW"];
@@ -76,16 +78,18 @@ export interface RunOptions {
   root: string;
   env: SessionEnv;
   timeoutMs?: number;
+  /** Set by sieve itself (never taken from the caller's env), e.g. the sdk metrics file. */
+  extraEnv?: Record<string, string>;
 }
 
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 
-export async function run(cmd: string[], { root, env, timeoutMs = DEFAULT_TIMEOUT_MS }: RunOptions): Promise<RunResult> {
+export async function run(cmd: string[], { root, env, timeoutMs = DEFAULT_TIMEOUT_MS, extraEnv }: RunOptions): Promise<RunResult> {
   const started = performance.now();
   // POSIX: own process group so a timeout also kills grandchildren that would otherwise keep the pipes open.
   const proc = Bun.spawn(cmd, {
     cwd: root,
-    env: sanitizedEnv(env, root),
+    env: { ...sanitizedEnv(env, root), ...extraEnv },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -167,12 +171,17 @@ export async function runCode(language: Language, code: string, opts: RunOptions
       await unlink(file).catch(() => {});
     }
   }
-  const file = join(tmpdir(), `sieve-exec-${crypto.randomUUID()}.${language === "typescript" ? "ts" : "js"}`);
+  const id = crypto.randomUUID();
+  const file = join(tmpdir(), `sieve-exec-${id}.${language === "typescript" ? "ts" : "js"}`);
+  const metrics = join(tmpdir(), `sieve-metrics-${id}`);
   await Bun.write(file, `import { sdk } from ${JSON.stringify(SDK_PATH)};\n${code}\n`);
   try {
-    return await run([process.execPath, "run", file], opts);
+    const result = await run([process.execPath, "run", file], { ...opts, extraEnv: { ...opts.extraEnv, SIEVE_METRICS_FILE: metrics } });
+    const sdkBytes = Number(await Bun.file(metrics).text().catch(() => "0"));
+    return { ...result, sdkBytes: Number.isFinite(sdkBytes) ? sdkBytes : 0 };
   } finally {
     await unlink(file).catch(() => {});
+    await unlink(metrics).catch(() => {});
   }
 }
 

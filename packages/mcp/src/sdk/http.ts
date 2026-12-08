@@ -1,3 +1,5 @@
+import { countProcessed } from "./metrics";
+
 export class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -11,6 +13,7 @@ export class HttpError extends Error {
 export async function fetchText(url: string, init: RequestInit = {}): Promise<string> {
   const res = await fetch(url, init);
   const text = await res.text();
+  countProcessed(text);
   if (!res.ok) throw new HttpError(res.status, url, text);
   return text;
 }
