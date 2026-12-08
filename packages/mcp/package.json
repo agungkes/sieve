@@ -2,7 +2,7 @@
   "name": "@agungkes/sieve",
   "version": "0.1.0",
   "description": "MCP server that keeps large output out of the agent's context: code mode over a typed sdk, an SQLite FTS5 output sieve, memory and an automatic session journal. Runs on Bun.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "sieve": "src/index.ts"
@@ -12,7 +12,8 @@
     "hooks",
     "templates",
     "scripts/install-hooks.ts",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "bun": ">=1.2.0"
