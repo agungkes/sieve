@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/server";
+import { readFile } from "node:fs/promises";
 import { relative } from "node:path";
 import * as z from "zod";
 import { byteLen, compactToolSchemas, formatMemories, htmlToMarkdown, truncateBytes } from "@agungkes/sieve-core";
@@ -255,7 +256,7 @@ export function createSieveServer(project: Project): McpServer {
         if (isSecretFile(abs)) {
           throw new Error(`${path} is a .env file; sieve does not index those, so secrets never land in the search index`);
         }
-        const body = await Bun.file(abs).text();
+        const body = await readFile(abs, "utf8");
         content = /\.html?$/i.test(abs) ? await htmlToMarkdown(body) : body;
         label ??= relative(root, abs);
         kind = "file";
@@ -333,7 +334,7 @@ export function createSieveServer(project: Project): McpServer {
         row("kept out", "total", kept),
         `[${"#".repeat(filled)}${".".repeat(width - filled)}] ${(ratio * 100).toFixed(1)}% of what would have reached the context`,
         `index: ${fmt(s.sources)} sources, ${fmt(s.chunks)} chunks`,
-        "counts what sieve can see: tool output, and data scripts read through sdk (not Bun.file, Python or shell reads, nor smaller tool lists)",
+        "counts what sieve can see: tool output, and data scripts read through sdk (not direct file reads, Python or shell, nor smaller tool lists)",
         "tokens are bytes / 4 and measure context size, not money: with prompt caching, repeated input is billed at a fraction of the price",
         formatSyncStatus(sync.status()),
       ].join("\n");

@@ -1,6 +1,6 @@
 # sieve
 
-A local MCP server for Bun. It keeps the model's tool list at eight entries, keeps large outputs out of the context window, and remembers notes across sessions with optional cloud sync.
+A local MCP server for Node.js and Bun. It keeps the model's tool list at eight entries, keeps large outputs out of the context window, and remembers notes across sessions with optional cloud sync.
 
 - **Code mode.** Instead of one MCP tool per API endpoint, the model calls `sieve_discover` to read the TypeScript signatures it needs, then writes one script for `sieve_execute`. The script gets a typed `sdk` object (HTTP, REST/OpenAPI clients, GitHub, project files, git), so it can call several APIs, loop and filter in a single turn and print only the result.
 - **Memory.** `sieve_remember` stores notes by key in the same SQLite file; `sieve_recall` finds them again. With `SIEVE_CLOUD_URL` set, notes sync between machines through a background outbox, and the server keeps working offline.
@@ -12,21 +12,35 @@ Everything runs locally and deterministically: chunking, HTML to Markdown, summa
 
 ## Install
 
-Needs [Bun](https://bun.sh) 1.2 or newer.
+Needs [Node.js](https://nodejs.org) 24.2 or newer, or [Bun](https://bun.sh) 1.2 or newer.
 
 ```sh
-bun add -g @agungkes/sieve
+npm install -g @agungkes/sieve     # or: bun add -g @agungkes/sieve
 cd /path/to/your/project
 sieve setup     # connect Claude Code, Cursor or Gemini CLI
 sieve doctor    # check the result
 ```
 
-Update with `bun add -g @agungkes/sieve@latest`, then run `sieve upgrade` (or call the `sieve_upgrade` tool) so every agent config, rule and hook matches the new version.
+`npx @agungkes/sieve` (or `bunx @agungkes/sieve`) runs it without installing, which is fine for trying `doctor` or a session. Install globally before `sieve setup`: configs written from an npx or bunx run would point into a temporary cache, and setup warns when it detects one.
+
+The npm package ships bundles in `dist/` (`cli.mjs`, both hooks and the script `sdk`) with every dependency inlined, so it installs no runtime dependencies.
+
+Update with `npm install -g @agungkes/sieve@latest` (or `bun add -g @agungkes/sieve@latest`), then run `sieve upgrade` (or call the `sieve_upgrade` tool) so every agent config, rule and hook matches the new version.
 
 Two ways to connect:
 
 - **stdio (this package).** Each MCP client session starts `sieve`, which is a thin proxy to one shared daemon per machine. All ten tools, local files and shell.
 - **HTTP (remote).** Point the client at the `/mcp` endpoint of the deployed `apps/cloud` Worker. Memory, search and indexing straight from D1, nothing to install; no shell or file tools. See `apps/cloud/README.md`.
+
+### Claude Code plugin
+
+This package is also a Claude Code plugin, listed in a separate marketplace repository that installs it from npm (`@agungkes/sieve`). The plugin brings everything `sieve setup` would write for Claude Code:
+
+- the MCP server (`node ${CLAUDE_PLUGIN_ROOT}/dist/cli.mjs`, with `SIEVE_ROOT=${CLAUDE_PROJECT_DIR}`), declared in `.claude-plugin/plugin.json`;
+- the `PreToolUse` hook for `Read`, `WebFetch` and `Bash`, and the session journal hook on `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` (`hooks/hooks.json`);
+- the agent rules: a plugin cannot edit `CLAUDE.md`, so the session hook injects `templates/AGENT_RULES.md` on `SessionStart`.
+
+The plugin runs `node`, so it needs Node 24 or newer on `PATH`. `sieve setup` skips Claude Code (MCP server, rules and hooks) when the settings enable a plugin whose key starts with `sieve@` (the most specific of `.claude/settings.local.json`, `.claude/settings.json` and `~/.claude/settings.json` wins), and still configures Cursor and Gemini CLI. `sieve doctor` counts the plugin as configured and warns when setup's own Claude Code entries exist next to it; fix that with `sieve upgrade --uninstall` (the plugin stays), then run `sieve setup` again for Cursor or Gemini CLI.
 
 ## Tools
 
@@ -38,8 +52,8 @@ Two ways to connect:
 | `sieve_index` | `{ url? \| path? \| text?, label?, share_to_cloud? }` | Indexes a URL, a project file or raw text. Returns `source_id`, chunk count and byte size only. `share_to_cloud` also queues the chunks for sync. |
 | `sieve_search` | `{ queries, source_id?, limit? }` | Dual FTS5 search with Reciprocal Rank Fusion. 5 hits per query by default, snippets capped at 800 bytes. |
 
-In `sieve_search` and `sieve_batch`, `queries` takes a string or a list. Tool schemas are listed without the `$schema` key to keep `tools/list` small. Indexed `sieve_execute` output is labelled with its `intent`, else the script's first comment, else its first non-import line.
-| `sieve_stats` | `{}` | What sieve kept out of the context, in bytes and estimated tokens (bytes / 4): large tool output it indexed instead of returning (intercepted vs sent), and code mode (bytes `sieve_execute` scripts read through `sdk` vs bytes they printed). The total is measured against what would have reached the context without sieve. It cannot see data a script reads without the sdk (`Bun.file`, Python, shell), nor savings from the smaller tool list. Tokens measure context size, not money: with prompt caching, repeated input costs a fraction of the normal price. Plus one cloud sync status line. |
+In `sieve_search` and `sieve_batch`, `queries` takes a string or a list. Tool schemas are listed without the `$schema` key to keep `tools/list` small. Indexed `sieve_execute` output is labelled with its `intent`, else the script's first comment, else its first non-import line. TypeScript/JavaScript runs on Bun when sieve runs on Bun or a `bun` is on `PATH` (faster startup), otherwise on the same Node that runs sieve, which strips the types itself.
+| `sieve_stats` | `{}` | What sieve kept out of the context, in bytes and estimated tokens (bytes / 4): large tool output it indexed instead of returning (intercepted vs sent), and code mode (bytes `sieve_execute` scripts read through `sdk` vs bytes they printed). The total is measured against what would have reached the context without sieve. It cannot see data a script reads without the sdk (`node:fs`, `Bun.file`, Python, shell), nor savings from the smaller tool list. Tokens measure context size, not money: with prompt caching, repeated input costs a fraction of the normal price. Plus one cloud sync status line. |
 | `sieve_remember` | `{ key, content, tags?, scope? }` | Saves or replaces the note under `key`. `scope` is `"cloud"` by default when `SIEVE_CLOUD_URL` is set, otherwise `"local"`. Cloud notes go to the sync outbox. |
 | `sieve_upgrade` | `{ mode?, pull?, purge_data? }` | Brings every sieve integration on the machine up to date with the running version and reports whether a newer sieve is available; `mode: "uninstall"` removes them. See "Upgrade and uninstall" below. |
 | `sieve_resume` | `{ session?, seq? }` | Summary of a recorded session in this project (2 KB max): last request, open errors, changed files, decisions, memories, earlier requests, sieve calls. Defaults to the previous session; `seq` shows one event in full. See "Session journal" below. |
@@ -53,6 +67,8 @@ bun install
 bun run check     # every workspace: typecheck, tests, builds
 ```
 
+Working from a checkout needs Bun: tests use `bun test`, and `bun run src/index.ts` runs the TypeScript sources directly. In `packages/mcp`, `bun run build` writes the `dist/` bundles and `bun run check` also smoke-tests them (`scripts/smoke.mjs`).
+
 The project root is `SIEVE_ROOT` if set, otherwise the directory the client launches the server from. Shell commands, scripts and file tools work relative to it.
 
 Each project's index (memories, indexed output, stats, sync outbox) lives outside the repo, in `~/.sieve/projects/<id>/index.db`, so there is nothing to gitignore:
@@ -64,19 +80,20 @@ Each project's index (memories, indexed output, stats, sync outbox) lives outsid
 
 ### Connect your agents: `setup` and `doctor`
 
-`bun link` inside `packages/mcp` puts a `sieve` command on your `PATH` (in `~/.bun/bin`), so `sieve setup`, `sieve doctor` and `sieve upgrade` work from any folder. Without it, run the entry file with Bun as below. Either way the MCP configs that `setup` writes call Bun with the entry file's absolute path, not the `sieve` command.
+With an npm or bun global install, `sieve` is already on your `PATH`. In a checkout, `bun run build` and then `bun link` inside `packages/mcp` put a `sieve` command (the `dist/cli.mjs` bundle, run by node) on your `PATH` (in `~/.bun/bin`), so `sieve setup`, `sieve doctor` and `sieve upgrade` work from any folder. Without it, run the entry file with Bun as below. Either way the MCP configs that `setup` writes call the runtime that ran setup (node or bun) by absolute path with the entry file's absolute path, not the `sieve` command: `src/index.ts` when Bun runs a checkout's sources, `dist/cli.mjs` otherwise.
 
 From inside the project you want to use sieve in:
 
 ```sh
-bun run /ABS/PATH/sieve/packages/mcp/src/index.ts setup     # interactive
-bun run /ABS/PATH/sieve/packages/mcp/src/index.ts doctor    # verify
+sieve setup     # interactive
+sieve doctor    # verify
+bun /ABS/PATH/sieve/packages/mcp/src/index.ts setup     # the same from a checkout, without bun link
 ```
 
-`setup` asks which agents to connect (Claude Code, Cursor and Gemini CLI are detected), optional cloud sync with a connection test, user or project scope, and which parts to install (MCP server config, agent rules, the Claude Code hook). It always installs the local (stdio) server; `--mode remote --cloud-url URL` connects agents to sieve cloud's `/mcp` instead, for machines that cannot run Bun (no shell, file tools or hooks). It shows every file it will create or change and writes nothing until you confirm. Existing files keep a `<file>.sieve.bak` copy; other servers, hooks and settings are preserved; reruns replace sieve's own entries.
+`setup` asks which agents to connect (Claude Code, Cursor and Gemini CLI are detected), optional cloud sync with a connection test, user or project scope, and which parts to install (MCP server config, agent rules, the Claude Code hook). It always installs the local (stdio) server; `--mode remote --cloud-url URL` connects agents to sieve cloud's `/mcp` instead, for machines that cannot run Node or Bun (no shell, file tools or hooks). It shows every file it will create or change and writes nothing until you confirm. Existing files keep a `<file>.sieve.bak` copy; other servers, hooks and settings are preserved; reruns replace sieve's own entries.
 
 - Secrets are never written: configs reference `$SIEVE_API_KEY` in each client's syntax (`${SIEVE_API_KEY}` for Claude Code and Gemini CLI, `${env:SIEVE_API_KEY}` for Cursor), and setup prints the `export` line for your shell profile.
-- The local entry uses the absolute path of your Bun binary, because GUI-launched clients often lack `~/.bun/bin` on `PATH`. That makes project-scope local configs machine-specific, so setup defaults to user scope for local and project scope for remote.
+- The local entry uses the absolute path of the node or bun binary that ran setup (`process.execPath`), because GUI-launched clients often lack version-manager folders or `~/.bun/bin` on `PATH`. Claude Code hooks use the same form: `"<runtime path>" "<hook file>"`. That makes project-scope local configs machine-specific, so setup defaults to user scope for local and project scope for remote.
 - Claude Code user scope goes through `claude mcp add-json --scope user` instead of editing `~/.claude.json`. Cursor user rules live in its settings UI, so setup tells you to paste them there.
 - Non-interactive: `setup --yes --agents claude,cursor --scope user --mode local [--cloud-url URL] [--skip hook,rules] [--dir PATH]`.
 
@@ -84,24 +101,24 @@ bun run /ABS/PATH/sieve/packages/mcp/src/index.ts doctor    # verify
 
 | Area | What it verifies |
 |---|---|
-| Runtime | Bun version, SQLite FTS5 with the trigram tokenizer |
+| Runtime | Node (24.2 or newer) or Bun (1.2 or newer) version, SQLite FTS5 with the trigram tokenizer |
 | Daemon | running or startable, socket directory permissions, stale build |
 | Local session | starts a real session through the daemon, lists the 10 tools, calls `sieve_stats`, reports the cloud sync line |
 | Project | where the index lives and what is in it, old in-repo indexes waiting to move or left over, sync events rejected or waiting in the outbox |
-| Each agent, project and user scope | config parses, the Bun binary and sieve entry exist and belong to this checkout, referenced env vars are set, Cursor has `SIEVE_ROOT`, remote `/mcp` answers with your key, cloud sync accepts your key, rules are present and current |
+| Each agent, project and user scope | config parses (or the Claude Code plugin is enabled), the runtime binary and sieve entry exist and belong to this checkout, referenced env vars are set, Cursor has `SIEVE_ROOT`, remote `/mcp` answers with your key, cloud sync accepts your key, rules are present and current |
 | Claude Code hook | runs the configured hook command on a large and a small file and checks it denies only the large one; warns if `SIEVE_HOOKS=off` or the hook exists without a sieve server |
 | Session journal | runs the configured session hook against a throwaway `SIEVE_HOME`: records a prompt, starts a new session and checks the prompt comes back in the injected summary; warns when one of the four events is missing |
 
-The manual configs below are what `setup` writes; use them if you prefer to edit files yourself. Replace `/ABS/PATH/sieve` with the folder you cloned this repo into.
+The manual configs below are what `setup` writes; use them if you prefer to edit files yourself. Replace `/ABS/PATH/node` with the output of `which node` (or `which bun`) and `/ABS/PATH/@agungkes/sieve` with the installed package folder (`npm root -g` prints the folder that contains `@agungkes`). For a checkout run by Bun, use the Bun binary and `/ABS/PATH/sieve/packages/mcp/src/index.ts` instead.
 
 ### The shared daemon
 
 `sieve` does not run the tools itself. It connects to `~/.sieve/daemon.sock` (starting the daemon if nothing is listening) and pipes MCP messages through. Every session tells the daemon its project root and its environment (only the allowlisted variables, `SIEVE_ENV_ALLOW` extras and the `SIEVE_*` sync settings), so one daemon serves any number of sessions across projects, and two sessions never see each other's root or tokens.
 
 - The daemon keeps no per-session state: it caches one SQLite handle and sync worker per project and nothing else. If it restarts, each proxy reconnects, replays the session's `initialize`, and fails only the requests that were in flight (JSON-RPC error, "retry it").
-- It restarts itself when the source on disk changes (the handshake carries a hash of the code), and exits after 15 idle minutes (`SIEVE_DAEMON_IDLE_MS`).
+- It is spawned as `<runtime> <entry> daemon` and restarts itself when the code on disk changes (the handshake carries a hash of `dist/*.mjs`, or of the sieve and sieve-core sources when Bun runs them), and exits after 15 idle minutes (`SIEVE_DAEMON_IDLE_MS`).
 - It runs from `~/.sieve` with only `PATH` and `HOME`, so a project's `.env` never leaks into it. Its log is `~/.sieve/daemon.log`; the socket is mode 0600 in a 0700 directory.
-- `bun run src/index.ts daemon status` shows pid, sessions and open projects; `daemon stop` stops it; `daemon` runs it in the foreground.
+- `sieve daemon status` shows pid, sessions and open projects; `daemon stop` stops it; `daemon` runs it in the foreground.
 - `SIEVE_NO_DAEMON=1` runs everything inside the stdio process like before (handy for debugging). `SIEVE_DAEMON_SOCKET` moves the socket.
 - Windows: the daemon listens on a named pipe (`\\.\pipe\sieve-<hash of SIEVE_HOME>`, one per user) instead of a socket file. Sandbox timeouts kill the whole process tree with `taskkill /T /F`. `language: "shell"` and `sieve_batch` use `sh -c` when an `sh` is on `PATH` (Git for Windows provides one) and fall back to `cmd.exe /d /s /c`. CI runs the full test suite on Windows, macOS and Linux (`.github/workflows/ci.yml`).
 
@@ -111,8 +128,8 @@ The manual configs below are what `setup` writes; use them if you prefer to edit
 {
   "mcpServers": {
     "sieve": {
-      "command": "bun",
-      "args": ["run", "/ABS/PATH/sieve/packages/mcp/src/index.ts"],
+      "command": "/ABS/PATH/node",
+      "args": ["/ABS/PATH/@agungkes/sieve/dist/cli.mjs"],
       "env": {
         "SIEVE_ENV_ALLOW": "GITHUB_TOKEN",
         "GITHUB_TOKEN": "${GITHUB_TOKEN}"
@@ -122,7 +139,7 @@ The manual configs below are what `setup` writes; use them if you prefer to edit
 }
 ```
 
-Or from the CLI: `claude mcp add sieve --scope project -- bun run /ABS/PATH/sieve/packages/mcp/src/index.ts`.
+Or from the CLI: `claude mcp add sieve --scope project -- /ABS/PATH/node /ABS/PATH/@agungkes/sieve/dist/cli.mjs`.
 
 ### Cursor (`.cursor/mcp.json`)
 
@@ -130,8 +147,8 @@ Or from the CLI: `claude mcp add sieve --scope project -- bun run /ABS/PATH/siev
 {
   "mcpServers": {
     "sieve": {
-      "command": "bun",
-      "args": ["run", "/ABS/PATH/sieve/packages/mcp/src/index.ts"],
+      "command": "/ABS/PATH/node",
+      "args": ["/ABS/PATH/@agungkes/sieve/dist/cli.mjs"],
       "env": {
         "SIEVE_ROOT": "${workspaceFolder}",
         "SIEVE_ENV_ALLOW": "GITHUB_TOKEN",
@@ -148,8 +165,8 @@ Or from the CLI: `claude mcp add sieve --scope project -- bun run /ABS/PATH/siev
 {
   "mcpServers": {
     "sieve": {
-      "command": "bun",
-      "args": ["run", "/ABS/PATH/sieve/packages/mcp/src/index.ts"],
+      "command": "/ABS/PATH/node",
+      "args": ["/ABS/PATH/@agungkes/sieve/dist/cli.mjs"],
       "env": {
         "SIEVE_ROOT": "/ABS/PATH/your-project",
         "SIEVE_ENV_ALLOW": "GITHUB_TOKEN",
@@ -171,12 +188,12 @@ For Claude Code, one command installs both the rules and an enforcement hook int
 
 ```sh
 bun run setup:hooks /path/to/your-project      # from packages/mcp
-bun run /ABS/PATH/sieve/packages/mcp/src/index.ts setup-hooks   # from inside the project
+sieve setup-hooks                              # from inside the project
 ```
 
 It merges a `PreToolUse` hook into `.claude/settings.local.json` (other settings and hooks are kept) and adds the rules to `CLAUDE.md` between `<!-- sieve:start -->` and `<!-- sieve:end -->`. Running it again replaces sieve's entries instead of adding new ones. If `settings.local.json` is not valid JSON it stops without changing anything.
 
-The hook (`hooks/pre-tool-use.ts`, about 50 ms per call) denies, with a message pointing to the right sieve tool:
+The hook (`hooks/pre-tool-use.ts`, shipped as `dist/hooks/pre-tool-use.mjs`, about 50 ms per call) denies, with a message pointing to the right sieve tool:
 
 | Call | Denied when | Let through |
 |---|---|---|
@@ -193,7 +210,7 @@ It fails open: bad input, any error, or `SIEVE_HOOKS=off` lets the call through.
 
 `sieve_upgrade` (tool) and `sieve upgrade` (CLI) work like context-mode's `ctx_upgrade`: they do not download anything by themselves, they bring the integrations in line with the sieve that is running.
 
-- Finds every place sieve is configured (Claude Code, Cursor, Gemini CLI; project and user scope) and rewrites what is out of date: MCP entries pointing at an old checkout or Bun path, agent rules from an older template, Claude Code hooks pointing at another checkout or missing events. Components added in newer versions are installed too, for example the session journal for local Claude Code installs (skipped when `SIEVE_SESSION=off`). Other servers, hooks and file contents are left alone, and files keep a `.sieve.bak` copy.
+- Finds every place sieve is configured (Claude Code, Cursor, Gemini CLI; project and user scope) and rewrites what is out of date: MCP entries pointing at an old checkout or runtime path, agent rules from an older template, Claude Code hooks pointing at another checkout, still in the old `bun run .../hooks/*.ts` form, or missing events. Components added in newer versions are installed too, for example the session journal for local Claude Code installs (skipped when `SIEVE_SESSION=off`). Other servers, hooks and file contents are left alone, and files keep a `.sieve.bak` copy.
 - Reports where sieve runs from. In a git checkout it fetches and says how many commits it is behind; `pull: true` / `--pull` fast-forwards a clean checkout and runs `bun install` (the daemon restarts itself on the next session because the code hash changes). Installed as a package, it points at `bun add -g @agungkes/sieve@latest`.
 - `mode: "uninstall"` / `--uninstall` removes the MCP entries, the sieve rules block (or the Cursor rule file), and sieve's hooks from every settings file, and stops the daemon. `~/.sieve` (every project's index, memories and journal) is deleted only with `purge_data: true` / `--purge-data`.
 - Output is a before/after table. Restart the agents afterwards.
@@ -205,7 +222,7 @@ sieve keeps a journal of each session in the project's index, so a new session (
 - What is recorded: prompts, shell commands with their output, edited file paths (never contents), failed tool calls with their error, `AskUserQuestion` decisions, and sieve's own tool calls (memories get their own kind). Successful reads, searches, web fetches and other MCP calls are recorded only when their output is over 4 KB, and then the output is indexed so `sieve_search` can find it.
 - Size and secrets: every body is capped at 4 KB; anything longer is indexed in full and the event keeps a `source_id`. Before anything is stored, credentials are masked (provider tokens such as `sk-...`, `ghp_...`, `AKIA...`, `xox...`, JWTs, `Bearer` values, `KEY=value` / `password: value` pairs, URL credentials, private keys) and email addresses become `[email]`. `.env` contents are never stored.
 - Where: the `session_events` table in `~/.sieve/projects/<id>/index.db`, keyed by Claude Code's session id and the checkout folder. Events older than 365 days are pruned (`SIEVE_SESSION_DAYS`); memories are not affected.
-- Claude Code: `setup` installs `hooks/session.ts` on `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` (the "Session journal" component, on by default for local mode). On `SessionStart` it injects a digest of the previous session in this folder; after a compaction or resume it injects the state of the current session. sieve's own tool calls carry Claude's session id (Claude Code sends it in the request `_meta`), so they land in the same session. The hook writes SQLite directly, waits at most 250 ms for the lock, never blocks the agent, and logs failures to `~/.sieve/hook-errors.log`. `SIEVE_SESSION=off` turns it off.
+- Claude Code: `setup` installs `hooks/session.ts` (`dist/hooks/session.mjs` in the npm package) on `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` (the "Session journal" component, on by default for local mode). On `SessionStart` it injects a digest of the previous session in this folder; after a compaction or resume it injects the state of the current session. sieve's own tool calls carry Claude's session id (Claude Code sends it in the request `_meta`), so they land in the same session. The hook writes SQLite directly, waits at most 250 ms for the lock, never blocks the agent, and logs failures to `~/.sieve/hook-errors.log`. `SIEVE_SESSION=off` turns it off.
 - Other clients (Cursor, Gemini CLI): sieve records its own tool calls, one session per connection, and `sieve_resume` returns the digest. The agent rules tell agents to call it at the start of a session.
 - The digest is deterministic, never an LLM summary, and at most 2 KB: `now:` (the last request), then open errors (a failure stays open until the same command or file later succeeds), changed files, decisions, memories saved, earlier requests, sieve calls and indexed output, in that order until the budget runs out, with a count of what did not fit.
 - Differences from context-mode: a new session gets the previous session's digest instead of a pointer to it; bodies are capped and redacted instead of stored whole; events are pruned after a year instead of living as long as the project.
@@ -236,7 +253,7 @@ console.log(Object.entries(byLabel).map(([k, v]) => `${k}: ${v!.length}`).sort()
 ## How indexing works
 
 - **Chunker** (`src/db/chunker.ts`): splits on Markdown headings and blank lines into chunks of at most 4,096 bytes. A fenced code block stays in one chunk; a single fence larger than 4 KB is cut by lines and every piece is re-wrapped in the same fence. Each chunk keeps its heading path (`Install > macOS`).
-- **HTML** goes through Bun's `HTMLRewriter`: `script`, `style`, `nav`, `head`, `svg`, `iframe`, `noscript`, `template` and `button` are dropped; headings, lists, links, tables and `<pre>` become Markdown.
+- **HTML** goes through `htmlparser2` (plain JavaScript, so Node, Bun and the cloud Worker run the same code): `script`, `style`, `nav`, `head`, `svg`, `iframe`, `noscript`, `template` and `button` are dropped; headings, lists, links, tables and `<pre>` become Markdown.
 - **Two FTS5 tables** share one content table: `chunks_porter` (`porter unicode61`) for natural language and `chunks_trigram` for substrings such as `src/db/fts.ts` or `parseConf`. Both rank with BM25 (headings weighted 2x), then merge with `score = Σ 1 / (60 + rank)`. User input is always quoted, so FTS5 operators cannot break a query; if both tables return nothing, a `LIKE` substring scan runs instead.
 - **Dedup:** `source_id` is a hash of the content, so indexing identical output twice reuses the first copy.
 
@@ -249,7 +266,7 @@ Cloud sync is off until you link a repo (`sieve login` once, then `sieve link` p
 - **`sieve login [--cloud-url URL]`** opens the console in the browser, you approve the code shown in the terminal, and the CLI stores an account key for this machine in `~/.sieve/credentials.json` (mode 0600). An account key can read your profile, list and create projects, and mint project keys; nothing else. `sieve whoami` asks the cloud who you are, lists your projects and says whether the current folder is linked.
 - **`sieve link [--project SLUG] [--name NAME]`** connects the current repo to a cloud project. The repo is recognised by its index id (`<repo>-<first commit>`, the same for every worktree and clone), scoped to you: if one of your projects (yours first, then ones you were invited to) was linked from this repo, it is joined; otherwise a new project you own is created, named after the repo. An invited teammate therefore lands in the shared project, and anyone else with the same repo gets a project of their own. `--project` picks a project by slug instead. A project key for this machine is stored next to the account key, and the link itself lives in `~/.sieve/projects/<id>/cloud.json`, so nothing is written to the repo. Folders without a commit need `--project`. `sieve unlink` stops syncing the repo. Repos you never link stay local.
 - The daemon uses a link when the session has no `SIEVE_CLOUD_URL`/`SIEVE_API_KEY`, so configs need no env vars, and stored keys are only sent to the cloud they were minted for. `sieve logout` revokes the account key and every stored project key. `sieve auth status` shows the login without a network call. `sieve setup` offers the login and the link; remote Claude Code configs then use `headersHelper` (`sieve auth header`, the current folder's project key) instead of `$SIEVE_API_KEY`. Cursor and Gemini CLI still read `$SIEVE_API_KEY` in remote mode (`export SIEVE_API_KEY="$(sieve auth token)"`).
-- **Env vars** still work and win over the login. Bun loads `.env` from the directory it starts in, so the variables can live in the project's `.env` or in the MCP client's `env` block.
+- **Env vars** still work and win over the login. Put them in the MCP client's `env` block or your shell. When sieve runs on Bun, Bun also loads `.env` from the directory it starts in, so the project's `.env` works too; Node does not load it.
 
 - **Push.** `sieve_remember` with scope `cloud` and `sieve_index` with `share_to_cloud` write an event to `sync_outbox` and start a flush in the background, so the tool replies at once. The worker also retries every 60 s. Sent events are deleted. Network errors, 5xx, 401, 403, 408 and 429 leave events pending; any other 4xx marks the batch `failed` so it cannot block newer events.
 - **Report.** Every 60 s, if anything changed, the server sends `/v1/sync/report`: daily totals per machine (bytes intercepted and sent, bytes read through the sdk and printed, tool calls) and the 2 KB digest of each session with new events. Digests are built from the redacted journal. The console shows usage to the whole project and sessions only to the member who recorded them. `SIEVE_CLOUD_SESSIONS=off` sends usage only. Reports are not part of the event log, so other machines never pull them.
@@ -278,6 +295,7 @@ Read this before pointing sieve at anything you care about.
 ```text
 src/
   index.ts               CLI: stdio proxy (default), `setup`, `doctor`, `daemon`, `daemon status|stop`, `setup-hooks`
+  runtime.ts             package root, entry files (sources under Bun, dist/*.mjs bundles otherwise), which, sha256, stdin, Windows .cmd shims
   setup/setup.ts         interactive and --yes installer: plan, confirm, apply with backups
   setup/doctor.ts        integration checks with fixes, --json
   setup/targets.ts       per-agent config paths, entries and env-reference syntax
@@ -298,16 +316,21 @@ src/
   sdk/http.ts            fetchJson, createRestClient, GitHub REST wrapper
   sdk/workspace.ts       root-confined fs.read/list/grep, git log/status/diff
   registry/capabilities.ts  signatures + keyword search for sieve_discover
-  db/client.ts           bun:sqlite (WAL, busy_timeout 5000), schema, savings metrics
+  db/sqlite.ts           small bun:sqlite-style wrapper over node:sqlite (works on Node and Bun)
+  db/client.ts           SQLite setup (WAL, busy_timeout 5000), schema, savings metrics
   db/fts.ts              dual FTS5 index + RRF search
   db/memory.ts           memory upsert (last write wins), recall
   sync/adapter.ts        HTTP client for the @agungkes/sieve-core endpoints (5 s timeout)
   sync/worker.ts         outbox flush, pull/apply, status line
-  sandbox/runner.ts      Bun.spawn with env allowlist, timeout, output cap
+  sandbox/runner.ts      node:child_process spawn with env allowlist, timeout, output cap
   sandbox/net-guard.ts   SSRF guard: connect-time DNS check (rebinding-safe), redirect re-checks
 hooks/pre-tool-use.ts    Claude Code PreToolUse hook (large reads, WebFetch, curl/wget, commands known to print a lot)
 hooks/session.ts         Claude Code session journal hook (PostToolUse, PostToolUseFailure, UserPromptSubmit, SessionStart)
-scripts/install-hooks.ts `setup:hooks`: merges the hook and CLAUDE.md rules into a project
+hooks/hooks.json         hooks of the Claude Code plugin
+.claude-plugin/plugin.json  Claude Code plugin manifest (MCP server; version follows package.json)
+scripts/install-hooks.ts `setup:hooks`: dev wrapper around installHooks in setup/setup.ts
+scripts/build.ts         `build`: bundles dist/cli.mjs, dist/hooks/*.mjs and dist/sdk.mjs
+scripts/smoke.mjs        runs dist with the current runtime: daemon session, execute, index/search, memory, hooks
 templates/AGENT_RULES.md agent rules snippet for CLAUDE.md / AGENTS.md / GEMINI.md / Cursor
 test/sieve.test.ts       unit tests, in-process stdio test, shared-daemon test
 test/hooks.test.ts       hook decisions, hook process, installer merge

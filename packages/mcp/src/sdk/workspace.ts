@@ -1,5 +1,8 @@
-import { existsSync, realpathSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
+import picomatch from "picomatch";
 import { countProcessed } from "./metrics";
 
 export const ROOT = resolve(process.env.SIEVE_ROOT ?? process.cwd());
@@ -21,7 +24,7 @@ export function resolveInRoot(path: string, root = ROOT): string {
 }
 
 export async function read(path: string): Promise<string> {
-  const text = await Bun.file(resolveInRoot(path)).text();
+  const text = await readFile(resolveInRoot(path), "utf8");
   countProcessed(text);
   return text;
 }
@@ -36,17 +39,17 @@ export async function listFiles(pattern = "**/*"): Promise<string[]> {
 
 // Uncounted listing for grep, which only reports what it matched.
 async function projectFiles(pattern: string): Promise<string[]> {
-  const glob = new Bun.Glob(pattern);
+  const match = picomatch(pattern, { dot: true });
   const out = await gitOrNull(["ls-files", "-co", "--exclude-standard"]);
   if (out !== null) {
-    return out.split("\n").filter((f) => f && !isSecretFile(f) && glob.match(f) && existsSync(join(ROOT, f)));
+    return out.split("\n").filter((f) => f && !isSecretFile(f) && match(f) && existsSync(join(ROOT, f)));
   }
   // shortcut: the fallback still walks into ignored dirs before filtering, slow on huge non-git trees.
-  const files: string[] = [];
-  for await (const f of glob.scan({ cwd: ROOT, dot: true, onlyFiles: true })) {
-    if (!isSecretFile(f) && !f.split(/[\\/]/).some((part) => IGNORED_DIRS.has(part))) files.push(f);
-  }
-  return files.sort();
+  return (readdirSync(ROOT, { recursive: true, withFileTypes: true }) as import("node:fs").Dirent[])
+    .filter((d) => d.isFile())
+    .map((d) => join(d.parentPath, d.name).slice(ROOT.length + 1).replaceAll("\\", "/"))
+    .filter((f) => match(f) && !isSecretFile(f) && !f.split("/").some((part) => IGNORED_DIRS.has(part)))
+    .sort();
 }
 
 export interface GrepMatch {
@@ -69,9 +72,9 @@ export async function grep(pattern: string, opts: GrepOptions = {}): Promise<Gre
   const max = opts.maxResults ?? 200;
   const matches: GrepMatch[] = [];
   for (const file of await projectFiles(opts.glob ?? "**/*")) {
-    const f = Bun.file(join(ROOT, file));
-    if (f.size > MAX_GREP_FILE_BYTES) continue;
-    const text = await f.text();
+    const abs = join(ROOT, file);
+    if ((statSync(abs, { throwIfNoEntry: false })?.size ?? 0) > MAX_GREP_FILE_BYTES) continue;
+    const text = await readFile(abs, "utf8");
     if (text.includes("\0")) continue;
     const lines = text.split("\n");
     for (let i = 0; i < lines.length; i++) {
@@ -93,12 +96,15 @@ const countedMatches = (matches: GrepMatch[]) => {
 };
 
 async function git(args: string[]): Promise<string> {
-  const proc = Bun.spawn(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+  const { out, err, code } = await new Promise<{ out: string; err: string; code: number | null }>((done, fail) => {
+    const proc = spawn("git", args, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    let out = "";
+    let err = "";
+    proc.stdout.setEncoding("utf8").on("data", (d: string) => (out += d));
+    proc.stderr.setEncoding("utf8").on("data", (d: string) => (err += d));
+    proc.on("error", fail);
+    proc.on("close", (code) => done({ out, err, code }));
+  });
   if (code !== 0) throw new Error(`git ${args[0]} failed: ${err.trim()}`);
   return out;
 }

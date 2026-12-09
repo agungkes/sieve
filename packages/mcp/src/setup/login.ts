@@ -1,4 +1,6 @@
+import { spawn } from "node:child_process";
 import { hostname } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   type Credentials,
   type Link,
@@ -52,7 +54,9 @@ export function openBrowser(url: string): void {
   const cmd =
     process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["cmd", "/c", "start", "", url] : ["xdg-open", url];
   try {
-    Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).unref();
+    const child = spawn(cmd[0]!, cmd.slice(1), { stdio: "ignore", detached: true, windowsHide: true });
+    child.on("error", () => {});
+    child.unref();
   } catch {}
 }
 
@@ -61,7 +65,7 @@ export function openBrowser(url: string): void {
  * account key for this machine and is then signed out; the account key is what gets stored.
  */
 export async function login(cloudUrl: string, io: { show(code: string, url: string): void; sleep?: (ms: number) => Promise<void> }): Promise<Credentials> {
-  const sleep = io.sleep ?? Bun.sleep;
+  const sleep = io.sleep ?? ((ms: number) => delay(ms));
   const start = await call(cloudUrl, "/api/auth/device/code", { body: { client_id: CLI_CLIENT_ID } });
   if (start.status !== 200) throw new Error(`could not start a login: ${message(start)}`);
   const { device_code, user_code } = start.body as { device_code: string; user_code: string };

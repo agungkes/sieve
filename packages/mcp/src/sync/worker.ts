@@ -1,4 +1,5 @@
-import type { Database } from "bun:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Database } from "../db/sqlite";
 import {
   type ChunksPayload,
   chunksPayloadSchema,
@@ -152,7 +153,7 @@ export function createSyncWorker(db: Database, adapter: CloudAdapter | null, opt
       markFailed(e);
       return 0;
     });
-    return Promise.race([task, Bun.sleep(budgetMs).then(() => "pending" as const)]);
+    return Promise.race([task, sleep(budgetMs).then(() => "pending" as const)]);
   }
 
   let reporting = false;

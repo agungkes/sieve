@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { testSocket } from "./util";
@@ -7,7 +7,7 @@ import { connectSocket, writeLine } from "../src/daemon/common";
 import { collectChecks, referencedVars } from "../src/setup/doctor";
 import { probeSync } from "../src/setup/probe";
 import { applyPlan, planSetup, type SetupOptions } from "../src/setup/setup";
-import { ENTRY } from "../src/setup/targets";
+import { ENTRY, HOOK_MATCHER, SESSION_HOOK_EVENTS } from "../src/setup/targets";
 
 // Isolate everything that would otherwise touch the real home directory, Claude CLI or daemon.
 const saved = { HOME: process.env.HOME, PATH: process.env.PATH, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, SOCK: process.env.SIEVE_DAEMON_SOCKET, SIEVE_HOME: process.env.SIEVE_HOME };
@@ -61,7 +61,7 @@ describe("setup", () => {
     expect(claude.mcpServers.other).toEqual({ command: "x" });
     expect(claude.mcpServers.sieve).toEqual({
       command: process.execPath,
-      args: ["run", ENTRY],
+      args: [ENTRY],
       type: "stdio",
       env: { SIEVE_CLOUD_URL: "https://sync.example.dev", SIEVE_API_KEY: "${SIEVE_API_KEY}" },
     });
@@ -121,7 +121,7 @@ describe("setup", () => {
     const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     expect(code).toBe(0);
     expect(out).toMatch(/created \.cursor[\\/]mcp\.json/);
-    expect(json(join(project, ".cursor", "mcp.json")).mcpServers.sieve.args).toEqual(["run", ENTRY]);
+    expect(json(join(project, ".cursor", "mcp.json")).mcpServers.sieve.args).toEqual([ENTRY]);
   });
 });
 
@@ -208,5 +208,43 @@ describe("sieve login credentials", () => {
     }
     expect(cloudAuth({}, linked)).toEqual({ url: undefined, key: undefined, projectId: undefined });
     removeLink(linked);
+  });
+});
+
+describe("Claude Code plugin", () => {
+  test("an enabled plugin replaces setup for Claude Code, and doctor counts it", async () => {
+    const project = newProject();
+    mkdirSync(join(project, ".claude"));
+    writeFileSync(join(project, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "sieve@sieve": true } }));
+    const plan = await planSetup({ project, agents: ["claude", "cursor"], scope: "project", mode: "local", components: all });
+    expect(plan.changes.some((c) => c.what.startsWith("Claude Code"))).toBe(false);
+    expect(plan.changes.some((c) => c.what.startsWith("Cursor"))).toBe(true);
+    expect(plan.notes.join("\n")).toContain("sieve plugin");
+
+    const checks = await collectChecks(project, { e2e: false });
+    expect(checks.some((c) => c.title.startsWith("sieve plugin enabled") && c.status === "ok")).toBe(true);
+    expect(checks.some((c) => c.title === "no agent is configured to use sieve")).toBe(false);
+
+    // A more specific file that turns it off wins.
+    writeFileSync(join(project, ".claude", "settings.local.json"), JSON.stringify({ enabledPlugins: { "sieve@sieve": false } }));
+    const again = await planSetup({ project, agents: ["claude"], scope: "project", mode: "local", components: all });
+    expect(again.changes.some((c) => c.what.startsWith("Claude Code"))).toBe(true);
+  });
+
+  test("the manifest follows the package version and setup's hook events", () => {
+    const root = join(import.meta.dir, "..");
+    const pkg = json(join(root, "package.json"));
+    const manifest = json(join(root, ".claude-plugin", "plugin.json"));
+    const hooks = json(join(root, "hooks", "hooks.json")).hooks as Record<string, Array<{ matcher?: string; hooks: Array<{ args: string[] }> }>>;
+    expect(manifest.version).toBe(pkg.version);
+    expect(Object.keys(hooks).sort()).toEqual(["PreToolUse", ...SESSION_HOOK_EVENTS].sort());
+    expect(hooks.PreToolUse![0]!.matcher).toBe(HOOK_MATCHER);
+    for (const groups of Object.values(hooks)) {
+      for (const file of groups.flatMap((g) => g.hooks.map((h) => h.args[0]!))) {
+        expect(pkg.files).toContain("dist");
+        expect(file.startsWith("${CLAUDE_PLUGIN_ROOT}/dist/hooks/")).toBe(true);
+      }
+    }
+    expect(hooks.SessionStart![0]!.hooks[0]!.args).toContain("--rules");
   });
 });

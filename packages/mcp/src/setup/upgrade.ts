@@ -1,4 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { viaShim } from "../runtime";
 import { dirname, join } from "node:path";
 import { connectSocket, writeLine } from "../daemon/common";
 import { sieveHome } from "../paths";
@@ -96,7 +99,8 @@ async function hookCommands(file: string, match: (command: unknown) => boolean):
   }
 }
 
-const shortPath = (command: string) => command.replace(/^bun run /, "").replaceAll('"', "");
+// Drops the runtime binary (`bun run`, or an absolute node or bun path) and keeps the script path.
+const shortPath = (command: string) => command.replace(/^(bun run |"[^"]*" )/, "").replaceAll('"', "");
 
 async function refresh(project: string): Promise<Row[]> {
   const rows: Row[] = [];
@@ -115,15 +119,15 @@ async function refresh(project: string): Promise<Row[]> {
       } else {
         await (paths.mcpViaCli ? applyMcpViaClaudeCli(opts) : applyMcp(install.file, agent, opts));
         const before = Array.isArray(install.entry.args) ? `args ${(install.entry.args as string[]).join(" ")}` : String(install.entry.url ?? install.entry.httpUrl ?? "outdated");
-        rows.push({ area: `${where(agent, scope)} MCP server`, before, after: mode === "local" ? `bun run ${ENTRY}` : `${cloudUrl}/mcp` });
+        rows.push({ area: `${where(agent, scope)} MCP server`, before, after: mode === "local" ? `${process.execPath} ${ENTRY}` : `${cloudUrl}/mcp` });
       }
     }
 
     const { rules, rulesOwned } = agentPaths(agent, scope, project);
     if (rules && existsSync(rules)) {
-      const text = await Bun.file(rules).text();
+      const text = await readFile(rules, "utf8");
       const body = rulesOwned ? text.replace(/^---[\s\S]*?---\s*/, "").trim() : extractBlock(text);
-      const template = (await Bun.file(RULES_TEMPLATE).text()).trim();
+      const template = (await readFile(RULES_TEMPLATE, "utf8")).trim();
       if (body !== null && body !== template) {
         await applyRules(rules, rulesOwned);
         rows.push({ area: `${where(agent, scope)} agent rules`, before: "older template", after: "current template" });
@@ -158,8 +162,8 @@ async function refresh(project: string): Promise<Row[]> {
 }
 
 function git(root: string, args: string[], timeoutMs = 20_000): { ok: boolean; out: string } {
-  const proc = Bun.spawnSync(["git", "-C", root, ...args], { stdout: "pipe", stderr: "pipe", timeout: timeoutMs, windowsHide: true });
-  return { ok: proc.exitCode === 0, out: (proc.exitCode === 0 ? proc.stdout : proc.stderr).toString().trim() };
+  const proc = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: timeoutMs, windowsHide: true });
+  return { ok: proc.status === 0, out: ((proc.status === 0 ? proc.stdout : proc.stderr) ?? "").trim() };
 }
 
 function isSieveCheckout(root: string): boolean {
@@ -172,7 +176,7 @@ function isSieveCheckout(root: string): boolean {
 
 /** Where this sieve runs from, and whether a newer version is available there. */
 export function codeStatus(checkout = dirname(ENTRY)): Row & { root?: string; behind?: number; dirty?: boolean } {
-  const installed: Row = { area: "sieve code", before: "installed package", after: "update with: bun add -g @agungkes/sieve@latest" };
+  const installed: Row = { area: "sieve code", before: "installed package", after: "update with: npm install -g @agungkes/sieve@latest (or bun add -g @agungkes/sieve@latest)" };
   // An installed copy can sit inside someone's own repo (node_modules); never treat that repo as the sieve checkout.
   if (/[\\/]node_modules[\\/]/.test(checkout)) return installed;
   const top = git(checkout, ["rev-parse", "--show-toplevel"]);
@@ -201,12 +205,13 @@ export function pull(status: ReturnType<typeof codeStatus>): Row {
   if (status.dirty) return { area: "sieve code", before: status.before, after: "not pulled: the checkout has local changes" };
   const pulled = git(status.root, ["pull", "--ff-only"], 120_000);
   if (!pulled.ok) return { area: "sieve code", before: status.before, after: `pull failed: ${pulled.out.split("\n")[0]}` };
-  const install = Bun.spawnSync([process.execPath, "install"], { cwd: status.root, stdout: "pipe", stderr: "pipe", timeout: 300_000, windowsHide: true });
+  // A git checkout is a Bun workspace, so it always installs with Bun.
+  const install = spawnSync("bun", ["install"], { cwd: status.root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300_000, windowsHide: true });
   const head = git(status.root, ["rev-parse", "--short", "HEAD"]).out;
   return {
     area: "sieve code",
     before: status.before,
-    after: `now at ${head}${install.exitCode === 0 ? "" : " (bun install failed; run it in the checkout)"}; the daemon restarts on the next session`,
+    after: `now at ${head}${install.status === 0 ? "" : " (bun install failed; run it in the checkout)"}; the daemon restarts on the next session`,
   };
 }
 
@@ -226,7 +231,8 @@ async function uninstall(project: string, purgeData: boolean): Promise<Row[]> {
   for (const install of await findInstalls(project)) {
     const paths = agentPaths(install.agent, install.scope, project);
     if (paths.mcpViaCli) {
-      const removed = which("claude") ? Bun.spawnSync(["claude", "mcp", "remove", SERVER_NAME, "--scope", "user"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0 : false;
+      const [cmd, argv, shell] = viaShim("claude", ["mcp", "remove", SERVER_NAME, "--scope", "user"]);
+      const removed = which("claude") ? spawnSync(cmd, argv, { ...shell, stdio: "ignore", windowsHide: true }).status === 0 : false;
       rows.push({ area: `${where(install.agent, install.scope)} MCP server`, before: "configured", after: removed ? "removed" : "remove it with: claude mcp remove sieve --scope user" });
     } else {
       const config = await readJson(install.file);
@@ -244,7 +250,7 @@ async function uninstall(project: string, purgeData: boolean): Promise<Row[]> {
         rows.push({ area: `${where(agent, scope)} agent rules`, before: rules, after: "deleted" });
         continue;
       }
-      const text = await Bun.file(rules).text();
+      const text = await readFile(rules, "utf8");
       if (extractBlock(text) === null) continue;
       await writeText(rules, removeBlock(text));
       rows.push({ area: `${where(agent, scope)} agent rules`, before: "sieve block", after: "removed (rest of the file kept)" });

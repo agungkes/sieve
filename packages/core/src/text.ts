@@ -1,3 +1,5 @@
+import { Parser } from "htmlparser2";
+
 export const MAX_CHUNK_BYTES = 4096;
 
 export interface Chunk {
@@ -148,67 +150,83 @@ function decodeEntities(s: string): string {
   });
 }
 
+const DROPPED = new Set(["script", "style", "nav", "noscript", "svg", "iframe", "template", "head", "button"]);
+const BLOCKS = new Set(["p", "div", "section", "article", "main", "header", "footer", "aside", "blockquote", "table", "ul", "ol", "dl", "figure", "details"]);
+
+/** Markers written before an element opens and after it closes. */
+function markers(name: string, attrs: Record<string, string>, inPre: boolean, baseUrl?: string): [string, string] {
+  if (/^h[1-6]$/.test(name)) return [`${BLOCK}${"#".repeat(Number(name[1]))} `, BLOCK];
+  if (BLOCKS.has(name)) return [BLOCK, BLOCK];
+  switch (name) {
+    case "li":
+      return [`${BR}- `, ""];
+    case "tr":
+      return ["", BR];
+    case "td":
+    case "th":
+      return ["", " | "];
+    case "br":
+      return [BR, ""];
+    case "hr":
+      return [`${BLOCK}---${BLOCK}`, ""];
+    case "pre":
+      return [PRE_OPEN, PRE_CLOSE];
+    case "code":
+      return inPre ? ["", ""] : ["`", "`"];
+    case "a": {
+      const href = attrs.href;
+      if (href === undefined || /^(#|javascript:|mailto:)/i.test(href)) return ["", ""];
+      let url = href;
+      try {
+        url = new URL(href, baseUrl).href;
+      } catch {}
+      return ["[", `](${url})`];
+    }
+  }
+  return ["", ""];
+}
+
 /**
  * Deterministic HTML to Markdown for indexing: drops script/style/nav and other chrome, keeps headings,
  * paragraphs, lists, links, tables (as pipe rows) and code. Private-use markers carry block structure
- * through HTMLRewriter so whitespace can be collapsed everywhere except inside <pre>.
+ * through the parse so whitespace can be collapsed everywhere except inside <pre>. htmlparser2 is plain
+ * JavaScript, so this runs the same on Node, Bun and Workers.
  */
 export async function htmlToMarkdown(html: string, baseUrl?: string): Promise<string> {
+  let rewritten = "";
+  let dropDepth = 0;
   let preDepth = 0;
-  const rewritten = await new HTMLRewriter()
-    .on("script,style,nav,noscript,svg,iframe,template,head,button", { element: (el) => void el.remove() })
-    .on("h1,h2,h3,h4,h5,h6", {
-      element(el) {
-        el.before(`${BLOCK}${"#".repeat(Number(el.tagName[1]))} `);
-        el.after(BLOCK);
+  const closers: Array<{ text: string; pre: boolean }> = [];
+  // Entities stay encoded here and are decoded once below, after whitespace handling.
+  const parser = new Parser(
+    {
+      onopentag(name, attrs) {
+        if (dropDepth || DROPPED.has(name)) {
+          dropDepth++;
+          return;
+        }
+        const [before, after] = markers(name, attrs, preDepth > 0, baseUrl);
+        if (name === "pre") preDepth++;
+        rewritten += before;
+        closers.push({ text: after, pre: name === "pre" });
       },
-    })
-    .on("p,div,section,article,main,header,footer,aside,blockquote,table,ul,ol,dl,figure,details", {
-      element(el) {
-        el.before(BLOCK);
-        el.after(BLOCK);
+      onclosetag() {
+        if (dropDepth) {
+          dropDepth--;
+          return;
+        }
+        const closer = closers.pop();
+        if (!closer) return;
+        if (closer.pre) preDepth--;
+        rewritten += closer.text;
       },
-    })
-    .on("li", { element: (el) => void el.before(`${BR}- `) })
-    .on("tr", { element: (el) => void el.after(BR) })
-    .on("td,th", { element: (el) => void el.after(" | ") })
-    .on("br", { element: (el) => void el.before(BR) })
-    .on("hr", { element: (el) => void el.before(`${BLOCK}---${BLOCK}`) })
-    .on("a[href]", {
-      element(el) {
-        const href = el.getAttribute("href") ?? "";
-        if (/^(#|javascript:|mailto:)/i.test(href)) return;
-        let url = href;
-        try {
-          url = new URL(href, baseUrl).href;
-        } catch {}
-        el.before("[");
-        el.after(`](${url})`);
+      ontext(text) {
+        if (!dropDepth) rewritten += text;
       },
-    })
-    .on("pre", {
-      element(el) {
-        preDepth++;
-        el.before(PRE_OPEN);
-        el.after(PRE_CLOSE);
-        el.onEndTag(() => {
-          preDepth--;
-        });
-      },
-    })
-    .on("code", {
-      element(el) {
-        if (preDepth > 0) return;
-        el.before("`");
-        el.after("`");
-      },
-    })
-    .on("*", { element: (el) => void (el.removed || el.removeAndKeepContent()) })
-    .onDocument({ comments: (c) => void c.remove() })
-    // Workers only accept a Response here; Bun accepts both.
-    // HTMLRewriter cannot remove a doctype node, so drop it from the input.
-    .transform(new Response(html.replace(/<!doctype[^>]*>/gi, "")))
-    .text();
+    },
+    { decodeEntities: false },
+  );
+  parser.end(html);
 
   const parts = rewritten.split(new RegExp(`[${PRE_OPEN}${PRE_CLOSE}]`));
   return parts

@@ -24,3 +24,9 @@ jobs:
           git config --global init.defaultBranch main
       - run: bun install --frozen-lockfile
       - run: bun run check
+      # The published bundles run on Node; check above already smoke-tested them on Bun.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Smoke test dist on Node
+        run: node packages/mcp/scripts/smoke.mjs

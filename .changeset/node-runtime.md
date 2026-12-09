@@ -1,0 +1,5 @@
+---
+"@agungkes/sieve": minor
+---
+
+sieve now runs on Node 24.2 or newer as well as Bun, so users no longer need Bun. The package ships self-contained bundles with no dependencies, works with `npx @agungkes/sieve` and `bunx @agungkes/sieve`, and runs TypeScript in `sieve_execute` on Bun when it is on PATH, otherwise on Node. It is also a Claude Code plugin: the MCP server, the hooks and the agent rules in one install, and `sieve setup` and `sieve doctor` recognize it. Run `sieve upgrade` after updating so existing configs point at the new entry files.

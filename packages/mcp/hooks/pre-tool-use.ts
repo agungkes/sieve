@@ -4,10 +4,11 @@
  * sieve instead of the context. Fails open: any error, unknown payload or SIEVE_HOOKS=off lets the tool call through.
  */
 import { isBlockedIp } from "@agungkes/sieve-core";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { openDb } from "../src/db/client";
 import { currentIndexPath } from "../src/project";
+import { readStdin } from "../src/runtime";
 import { steerReason } from "../src/session/steer";
 
 export const LARGE_READ_BYTES = 16_384;
@@ -34,7 +35,7 @@ function readReason(input: Record<string, unknown>, cwd: string): string | null 
   const path = input.file_path;
   if (typeof path !== "string" || input.offset != null || input.limit != null || NON_TEXT.test(path)) return null;
   const abs = isAbsolute(path) ? path : resolve(cwd, path);
-  const size = Bun.file(abs).size;
+  const size = statSync(abs, { throwIfNoEntry: false })?.size ?? 0;
   if (!(size > LARGE_READ_BYTES)) return null;
   const rel = relative(cwd, abs);
   const shown = rel && !rel.startsWith("..") ? rel : abs;
@@ -112,7 +113,7 @@ export function decide(payload: HookPayload): string | null {
 if (import.meta.main) {
   try {
     if (process.env.SIEVE_HOOKS !== "off") {
-      const reason = decide(JSON.parse(await Bun.stdin.text()) as HookPayload);
+      const reason = decide(JSON.parse(await readStdin()) as HookPayload);
       if (reason) {
         console.log(
           JSON.stringify({

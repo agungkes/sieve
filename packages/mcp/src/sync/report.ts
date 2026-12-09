@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Database } from "../db/sqlite";
 import { MAX_REPORT_DAYS, MAX_REPORT_SESSIONS, type ReportRequest, type SessionReport, type UsageDay } from "@agungkes/sieve-core";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

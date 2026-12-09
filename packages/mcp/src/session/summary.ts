@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Database } from "../db/sqlite";
 import { byteLen, truncateBytes } from "@agungkes/sieve-core";
 
 export const SUMMARY_BYTES = 2048;

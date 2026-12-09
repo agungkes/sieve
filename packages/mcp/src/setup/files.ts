@@ -1,4 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 export const BLOCK_START = "<!-- sieve:start -->";
@@ -9,7 +10,7 @@ export type Json = Record<string, unknown>;
 /** Missing or empty file reads as {}; invalid JSON throws so we never overwrite a file we could not parse. */
 export async function readJson(path: string): Promise<Json> {
   if (!existsSync(path)) return {};
-  const raw = await Bun.file(path).text();
+  const raw = await readFile(path, "utf8");
   if (!raw.trim()) return {};
   try {
     const value = JSON.parse(raw) as unknown;
@@ -22,7 +23,7 @@ export async function readJson(path: string): Promise<Json> {
 export async function writeJson(path: string, value: Json): Promise<void> {
   mkdirSync(dirname(path), { recursive: true });
   if (existsSync(path)) copyFileSync(path, `${path}.sieve.bak`);
-  await Bun.write(path, `${JSON.stringify(value, null, 2)}\n`);
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 export function extractBlock(text: string): string | null {
@@ -42,7 +43,7 @@ export function upsertBlock(current: string, body: string): string {
 
 export async function writeText(path: string, text: string): Promise<void> {
   mkdirSync(dirname(path), { recursive: true });
-  await Bun.write(path, text);
+  await writeFile(path, text);
 }
 
 /** Removes the marked sieve block (and the blank line before it); returns the text unchanged when there is none. */

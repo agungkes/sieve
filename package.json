@@ -9,7 +9,7 @@
   "scripts": {
     "check": "bun run --filter '*' check",
     "test": "bun run --filter '*' test",
-    "version": "changeset version && bun install"
+    "version": "changeset version && bun scripts/sync-plugin-version.ts && bun install"
   },
   "devDependencies": {
     "@changesets/cli": "^3.1.0",

@@ -1,6 +1,9 @@
 import * as p from "@clack/prompts";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { PKG_ROOT, viaShim } from "../runtime";
+import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { readCredentials, readLink } from "../auth/credentials";
 import { type Json, readJson, upsertBlock, writeJson, writeText } from "./files";
@@ -24,6 +27,7 @@ import {
   type Scope,
   SERVER_NAME,
   SESSION_HOOK_EVENTS,
+  sievePluginSettings,
   sessionHookCommand,
   home,
   which,
@@ -71,9 +75,14 @@ type HookGroup = { matcher?: string; hooks?: HookEntry[]; [k: string]: unknown }
 /** Claude Code user scope: replace the server through its CLI, never by editing ~/.claude.json. */
 export async function applyMcpViaClaudeCli(opts: SetupOptions): Promise<void> {
   const run = async (args: string[]) => {
-    const proc = Bun.spawn(["claude", "mcp", ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-    const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-    return { code, err: err.trim() };
+    return new Promise<{ code: number | null; err: string }>((done, fail) => {
+      const [cmd, argv, shell] = viaShim("claude", ["mcp", ...args]);
+      const proc = spawn(cmd, argv, { ...shell, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+      let err = "";
+      proc.stderr.setEncoding("utf8").on("data", (d: string) => (err += d));
+      proc.on("error", fail);
+      proc.on("close", (code) => done({ code, err: err.trim() }));
+    });
   };
   await run(["remove", SERVER_NAME, "--scope", "user"]);
   const added = await run(["add-json", SERVER_NAME, JSON.stringify(mcpEntry("claude", opts)), "--scope", "user"]);
@@ -111,10 +120,20 @@ export async function applySessionHooks(file: string): Promise<void> {
   await writeJson(file, settings);
 }
 
+/** `sieve setup-hooks`: the Claude Code PreToolUse hook and CLAUDE.md rules for one project, no prompts. */
+export async function installHooks(target: string): Promise<{ settingsPath: string; rulesPath: string }> {
+  const settingsPath = join(target, ".claude", "settings.local.json");
+  const rulesPath = join(target, "CLAUDE.md");
+  // Hook first: it validates settings.local.json, so a broken file stops before CLAUDE.md is touched.
+  await applyHook(settingsPath);
+  await applyRules(rulesPath, false);
+  return { settingsPath, rulesPath };
+}
+
 export async function applyRules(file: string, owned: boolean): Promise<void> {
-  const rules = (await Bun.file(RULES_TEMPLATE).text()).trim();
+  const rules = (await readFile(RULES_TEMPLATE, "utf8")).trim();
   if (owned) return writeText(file, `${CURSOR_RULE_FRONTMATTER}\n${rules}\n`);
-  const current = existsSync(file) ? await Bun.file(file).text() : "";
+  const current = existsSync(file) ? await readFile(file, "utf8") : "";
   await writeText(file, upsertBlock(current, rules));
 }
 
@@ -123,9 +142,14 @@ export async function planSetup(opts: SetupOptions): Promise<Plan> {
   const changes: Change[] = [];
   const notes: string[] = [];
   const action = (file: string): Change["action"] => (existsSync(file) ? "update" : "create");
+  const plugin = opts.agents.includes("claude") ? await sievePluginSettings(opts.project) : null;
   for (const agent of opts.agents) {
     const paths = agentPaths(agent, opts.scope, opts.project);
     const label = AGENT_LABEL[agent];
+    if (agent === "claude" && plugin) {
+      notes.push(`Claude Code already gets sieve from the sieve plugin (enabled in ${display(plugin, home())}), so its MCP server, rules and hooks were skipped.`);
+      continue;
+    }
     if (opts.components.mcp && paths.mcpViaCli) {
       const what = `${label}: MCP server "${SERVER_NAME}" (${opts.mode}, via claude mcp add-json --scope user)`;
       if (which("claude")) {
@@ -162,6 +186,9 @@ export async function planSetup(opts: SetupOptions): Promise<Plan> {
   }
   if (opts.mode === "remote" && opts.auth === "login" && opts.agents.some((a) => a !== "claude")) {
     notes.push(`Cursor and Gemini CLI send the key from $${KEY_VAR}: export ${KEY_VAR}="$(sieve auth token)" in the environment they start from.`);
+  }
+  if (opts.mode === "local" && /[\\/](_npx|bunx-[^\\/]*)[\\/]/.test(PKG_ROOT)) {
+    notes.push("sieve is running from a temporary npx or bunx cache and the configs point into it. Install it first (npm install -g @agungkes/sieve, or bun add -g @agungkes/sieve), then rerun sieve setup.");
   }
   if (opts.mode === "local" && opts.scope === "project" && opts.components.mcp) {
     notes.push("Project-scope local configs contain absolute paths to this machine's Bun and sieve install; teammates should run setup themselves (user scope avoids committing them).");

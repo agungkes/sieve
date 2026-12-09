@@ -6,11 +6,11 @@ A Bun workspace with the sieve MCP server and its cloud sync API.
 apps/
   cloud/       @sieve/cloud          Cloudflare Worker + D1: sync API, remote MCP over HTTP, web console
 packages/
-  mcp/         @agungkes/sieve       local MCP server over stdio, backed by one shared daemon per machine
+  mcp/         @agungkes/sieve       local MCP server over stdio (Node 24.2+ or Bun), backed by one shared daemon per machine
   core/        @agungkes/sieve-core  sync protocol, chunker, HTML to Markdown, ranking: shared by both
 ```
 
-`apps/` holds things you deploy, `packages/` holds things you install or import.
+`apps/` holds things you deploy, `packages/` holds things you install or import. Development needs Bun; users of the published `@agungkes/sieve` package need only Node or Bun.
 
 Connect an MCP client either way:
 
@@ -21,7 +21,7 @@ Connect an MCP client either way:
 
 ```sh
 bun install
-bun run check    # typecheck + tests + build for every workspace
+bun run check    # typecheck + tests + build for every workspace (packages/mcp also smoke-tests its dist bundles)
 bun run test     # tests only
 ```
 

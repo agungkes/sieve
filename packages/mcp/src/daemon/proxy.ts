@@ -7,8 +7,10 @@ import {
   ReadBuffer,
   serializeMessage,
 } from "@modelcontextprotocol/server";
+import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import type { Socket } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { sieveHome } from "../paths";
 import { forwardedEnv, WINDOWS_BASE_ENV } from "../sandbox/runner";
 import {
@@ -35,15 +37,8 @@ export function spawnDaemon(): void {
     if (process.env[key]) env[key] = process.env[key]!;
   }
   // cwd outside any project so Bun does not auto-load a project's .env into the shared daemon.
-  const proc = Bun.spawn([process.execPath, "run", ENTRY, "daemon"], {
-    cwd: sieveHome(),
-    env,
-    stdin: "ignore",
-    stdout: log,
-    stderr: log,
-    detached: true,
-    windowsHide: true,
-  });
+  const proc = spawn(process.execPath, [ENTRY, "daemon"], { cwd: sieveHome(), env, stdio: ["ignore", log, log], detached: true, windowsHide: true });
+  proc.on("error", () => {});
   proc.unref();
   closeSync(log);
 }
@@ -55,7 +50,7 @@ async function connectOrSpawn(): Promise<Socket> {
   spawnDaemon();
   const deadline = Date.now() + SPAWN_WAIT_MS;
   while (Date.now() < deadline) {
-    await Bun.sleep(100);
+    await sleep(100);
     try {
       return await connectSocket();
     } catch {}
@@ -74,7 +69,7 @@ async function openSession(root: string, env: Record<string, string>): Promise<{
     socket.destroy();
     if (reply.type === "error") throw new Error(reply.message);
     // "restart": the old daemon is exiting; give it a moment to release the socket, then spawn fresh.
-    await Bun.sleep(150);
+    await sleep(150);
   }
   throw new Error("sieve daemon handshake kept failing");
 }

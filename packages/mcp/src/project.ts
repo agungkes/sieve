@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { Database } from "./db/sqlite";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openDb } from "./db/client";

@@ -1,9 +1,11 @@
 import { type JSONRPCMessage, ReadBuffer, serializeMessage, type Transport } from "@modelcontextprotocol/server";
-import { mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sieveHome } from "../paths";
+import { BUILT, PKG_ROOT, sha256 } from "../runtime";
 import type { SessionEnv } from "../sandbox/runner";
 
 /**
@@ -13,7 +15,7 @@ import type { SessionEnv } from "../sandbox/runner";
 export function socketPath(): string {
   if (process.env.SIEVE_DAEMON_SOCKET) return process.env.SIEVE_DAEMON_SOCKET;
   if (process.platform === "win32") {
-    return `\\\\.\\pipe\\sieve-${new Bun.CryptoHasher("sha256").update(sieveHome()).digest("hex").slice(0, 16)}`;
+    return `\\\\.\\pipe\\sieve-${sha256(sieveHome()).slice(0, 16)}`;
   }
   return join(sieveHome(), "daemon.sock");
 }
@@ -22,25 +24,30 @@ export function socketPath(): string {
 export const isNamedPipe = (path: string): boolean => /^\\\\[.?]\\pipe\\/i.test(path);
 
 export const logPath = (): string => join(sieveHome(), "daemon.log");
-export const ENTRY = fileURLToPath(new URL("../index.ts", import.meta.url));
+export { ENTRY } from "../runtime";
 
 export function ensureSocketDir(): void {
   mkdirSync(sieveHome(), { recursive: true, mode: 0o700 });
   if (!isNamedPipe(socketPath())) mkdirSync(dirname(socketPath()), { recursive: true, mode: 0o700 });
 }
 
-const SOURCE_DIRS = [
-  fileURLToPath(new URL("..", import.meta.url)),
-  dirname(fileURLToPath(import.meta.resolve("@agungkes/sieve-core"))),
-];
+/** The installed bundles, or the sources (sieve and sieve-core) when Bun runs them directly. */
+const codeDirs = (): Array<[string, string]> =>
+  BUILT
+    ? [[join(PKG_ROOT, "dist"), ".mjs"]]
+    : [
+        [join(PKG_ROOT, "src"), ".ts"],
+        [dirname(fileURLToPath(import.meta.resolve("@agungkes/sieve-core"))), ".ts"],
+      ];
 
-/** Hash of the source on disk. A daemon started from older code sees a different id and restarts itself. */
+/** Hash of the code on disk. A daemon started from older code sees a different id and restarts itself. */
 export async function buildId(): Promise<string> {
-  const hasher = new Bun.CryptoHasher("sha256");
-  for (const dir of SOURCE_DIRS) {
-    for (const file of [...new Bun.Glob("**/*.ts").scanSync(dir)].sort()) {
+  const hasher = createHash("sha256");
+  for (const [dir, ext] of codeDirs()) {
+    const files = (readdirSync(dir, { recursive: true }) as string[]).filter((f) => f.endsWith(ext)).map((f) => f.replaceAll("\\", "/")).sort();
+    for (const file of files) {
       hasher.update(file);
-      hasher.update(await Bun.file(join(dir, file)).arrayBuffer());
+      hasher.update(readFileSync(join(dir, file)));
     }
   }
   return hasher.digest("hex").slice(0, 16);

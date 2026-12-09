@@ -4,23 +4,15 @@
  *   bun run setup:hooks /path/to/project
  * For MCP config, other agents or user scope use `sieve setup`. Safe to rerun.
  */
-import { join, resolve } from "node:path";
-import { applyHook, applyRules } from "../src/setup/setup";
+import { resolve } from "node:path";
+import { installHooks } from "../src/setup/setup";
 
+export { installHooks } from "../src/setup/setup";
 export { HOOK_PATH } from "../src/setup/targets";
 
-export async function installHooks(target: string): Promise<{ settingsPath: string; rulesPath: string }> {
-  const settingsPath = join(target, ".claude", "settings.local.json");
-  const rulesPath = join(target, "CLAUDE.md");
-  // Hook first: it validates settings.local.json, so a broken file stops before CLAUDE.md is touched.
-  await applyHook(settingsPath);
-  await applyRules(rulesPath, false);
-  return { settingsPath, rulesPath };
-}
-
 if (import.meta.main) {
-  const target = resolve(Bun.argv[2] ?? process.env.INIT_CWD ?? process.cwd());
-  if (target === resolve(import.meta.dir, "..")) {
+  const target = resolve(process.argv[2] ?? process.env.INIT_CWD ?? process.cwd());
+  if (target === resolve(import.meta.dirname, "..")) {
     console.error("That is the sieve package itself. Pass the project to set up: bun run setup:hooks /path/to/project");
     process.exit(1);
   }

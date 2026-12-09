@@ -1,5 +1,6 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { setTimeout as sleep } from "node:timers/promises";
 import { ENTRY } from "./targets";
 
 const PROBE_TIMEOUT_MS = 15_000;
@@ -11,7 +12,7 @@ export interface ProbeResult {
 }
 
 function withTimeout<T>(promise: Promise<T>, ms = PROBE_TIMEOUT_MS): Promise<T> {
-  return Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`no answer after ${ms / 1000}s`)))]);
+  return Promise.race([promise, sleep(ms).then(() => Promise.reject(new Error(`no answer after ${ms / 1000}s`)))]);
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -59,7 +60,7 @@ export async function probeLocal(root: string, env: Record<string, string> = {})
   try {
     const base = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
     await withTimeout(
-      client.connect(new StdioClientTransport({ command: process.execPath, args: ["run", ENTRY], env: { ...base, ...env, SIEVE_ROOT: root }, stderr: "pipe" })),
+      client.connect(new StdioClientTransport({ command: process.execPath, args: [ENTRY], env: { ...base, ...env, SIEVE_ROOT: root }, stderr: "pipe" })),
     );
     const tools = (await withTimeout(client.listTools())).tools.map((t) => t.name);
     const result = (await withTimeout(client.callTool({ name: "sieve_stats", arguments: {} }))) as { content: Array<{ text?: string }> };

@@ -4,18 +4,28 @@
  * Writes events straight into the project's index (no daemon round trip) and, on SessionStart, injects a digest of
  * the previous session (or of this one after a compaction or resume). Always exits 0; errors go to hook-errors.log.
  */
-import { appendFileSync, mkdirSync, realpathSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openDb } from "../src/db/client";
 import { sieveHome } from "../src/paths";
 import { currentIndexPath, registerRoot } from "../src/project";
+import { RULES_TEMPLATE, readStdin } from "../src/runtime";
 import { eventFromHook, type HookPayload, pruneEvents, recordEvent } from "../src/session/events";
 import { latestSession, summarizeSession } from "../src/session/summary";
 
 // The daemon may hold the write lock briefly; a hook never waits long for it (the event is dropped instead).
 const HOOK_BUSY_MS = 250;
 
-export function handle(p: HookPayload): string | null {
+/** `rules` is the agent rules text; the Claude Code plugin passes it on SessionStart because a plugin cannot edit CLAUDE.md. */
+export function handle(p: HookPayload, rules?: string): string | null {
+  const digest = journal(p);
+  if (p.hook_event_name !== "SessionStart") return null;
+  const context = [rules, digest].filter(Boolean).join("\n\n");
+  return context ? JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } }) : null;
+}
+
+/** Records the event; on SessionStart returns the digest of the session to pick up, if any. */
+function journal(p: HookPayload): string | null {
   if (!p.cwd) return null;
   const root = realpathSync(p.cwd);
   const path = currentIndexPath(root);
@@ -34,7 +44,7 @@ export function handle(p: HookPayload): string | null {
       const intro = continuing
         ? "sieve: state of this session so far (recorded automatically)"
         : "sieve: your previous session in this folder (recorded automatically; sieve_resume shows more)";
-      return JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `${intro}\n${summary}` } });
+      return `${intro}\n${summary}`;
     }
     const event = eventFromHook(db, p, root);
     if (event) recordEvent(db, event);
@@ -47,7 +57,8 @@ export function handle(p: HookPayload): string | null {
 if (import.meta.main) {
   try {
     if (process.env.SIEVE_HOOKS !== "off" && process.env.SIEVE_SESSION !== "off") {
-      const out = handle(JSON.parse(await Bun.stdin.text()) as HookPayload);
+      const rules = process.argv.includes("--rules") ? readFileSync(RULES_TEMPLATE, "utf8").trim() : undefined;
+      const out = handle(JSON.parse(await readStdin()) as HookPayload, rules);
       if (out) console.log(out);
     }
   } catch (e) {

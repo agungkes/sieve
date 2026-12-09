@@ -1,4 +1,5 @@
-import type { Database } from "bun:sqlite";
+import type { Database } from "./sqlite";
+import { sha256 } from "../runtime";
 import { replaceSource, search } from "./fts";
 
 export type Scope = "local" | "cloud";
@@ -18,7 +19,7 @@ interface MemoryRow extends Omit<Memory, "tags"> {
 
 /** Derived from the key so every machine syncing the same project agrees on the id. */
 export const memoryId = (key: string): string =>
-  `mem_${new Bun.CryptoHasher("sha256").update(key).digest("hex").slice(0, 16)}`;
+  `mem_${sha256(key).slice(0, 16)}`;
 
 const toMemory = (row: MemoryRow): Memory => ({ ...row, tags: JSON.parse(row.tags) as string[] });
 

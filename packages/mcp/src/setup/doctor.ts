@@ -1,11 +1,13 @@
 import { cloudAuth } from "../auth/credentials";
 import * as p from "@clack/prompts";
-import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { Database } from "../db/sqlite";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { legacyDbPath, projectDbPath, projectIdentity, sieveHome } from "../paths";
+import { RUNTIME } from "../runtime";
 import { pythonCommand, shellCommand } from "../sandbox/runner";
 import { buildId, connectSocket, type DaemonReply, readFirstLine, socketPath, writeLine } from "../daemon/common";
 import { extractBlock, type Json, readJson } from "./files";
@@ -24,6 +26,7 @@ import {
   type Scope,
   SERVER_NAME,
   SESSION_HOOK_EVENTS,
+  sievePluginSettings,
   home,
   which,
 } from "./targets";
@@ -38,6 +41,8 @@ export interface Check {
   fix?: string;
 }
 
+// import.meta.main and node:sqlite with FTS5 need Node 24.2; Bun 1.2 added node:sqlite.
+const MIN_NODE = [24, 2, 0];
 const MIN_BUN = [1, 2, 0];
 const LOCAL_TOOLS = 10;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -71,20 +76,23 @@ export function referencedVars(value: unknown): string[] {
 function runtimeChecks(): Check[] {
   const checks: Check[] = [];
   const section = "Runtime";
+  const [version, min, upgrade] = process.versions.bun
+    ? [process.versions.bun, MIN_BUN, "bun upgrade"]
+    : [process.versions.node, MIN_NODE, "install a current Node from nodejs.org"];
   checks.push(
-    versionAtLeast(Bun.version, MIN_BUN)
-      ? { section, status: "ok", title: `Bun ${Bun.version}`, detail: process.execPath }
-      : { section, status: "fail", title: `Bun ${Bun.version} is too old`, fix: `bun upgrade (needs ${MIN_BUN.join(".")} or newer)` },
+    versionAtLeast(version, min)
+      ? { section, status: "ok", title: RUNTIME, detail: process.execPath }
+      : { section, status: "fail", title: `${RUNTIME} is too old`, fix: `${upgrade} (needs ${min.join(".")} or newer)` },
   );
   const python = pythonCommand();
   if (!python) {
     checks.push({ section, status: "info", title: "Python not found", detail: 'sieve_execute language "python" is unavailable (optional; typescript and shell still work)' });
   } else {
-    const version = Bun.spawnSync([...python, "-I", "-c", "import sys; print(sys.version.split()[0])"], { stdout: "pipe", stderr: "pipe", windowsHide: true });
+    const py = spawnSync(python[0]!, [...python.slice(1), "-I", "-c", "import sys; print(sys.version.split()[0])"], { encoding: "utf8", windowsHide: true });
     checks.push(
-      version.exitCode === 0
-        ? { section, status: "ok", title: `Python ${version.stdout.toString().trim()} for sieve_execute`, detail: python.join(" ") }
-        : { section, status: "warn", title: "Python found but it does not run", detail: `${python.join(" ")}: ${version.stderr.toString().trim().slice(0, 200)}` },
+      py.status === 0
+        ? { section, status: "ok", title: `Python ${py.stdout.trim()} for sieve_execute`, detail: python.join(" ") }
+        : { section, status: "warn", title: "Python found but it does not run", detail: `${python.join(" ")}: ${(py.stderr ?? py.error?.message ?? "").trim().slice(0, 200)}` },
     );
   }
   try {
@@ -189,8 +197,8 @@ async function entryChecks(agent: Agent, scope: Scope, entry: Json, file: string
   const command = String(entry.command ?? "");
   const args = (entry.args as string[] | undefined) ?? [];
   const commandOk = isAbsolute(command) ? existsSync(command) : which(command) !== null;
-  if (!commandOk) checks.push({ section, status: "fail", title: `command not found: ${command}`, detail: where, fix: "rerun sieve setup (Bun may have moved)" });
-  const target = args.find((a) => a.endsWith(".ts"));
+  if (!commandOk) checks.push({ section, status: "fail", title: `command not found: ${command}`, detail: where, fix: "rerun sieve setup (Node or Bun may have moved)" });
+  const target = args.find((a) => /\.(ts|mjs)$/.test(a));
   if (!target || !existsSync(target)) {
     checks.push({ section, status: "fail", title: "the configured sieve entry file does not exist", detail: `${where}: ${target ?? "(none)"}`, fix: "rerun sieve setup" });
   } else if (resolve(target) !== ENTRY) {
@@ -222,8 +230,8 @@ async function entryChecks(agent: Agent, scope: Scope, entry: Json, file: string
 async function rulesCheck(agent: Agent, scope: Scope, project: string): Promise<Check | null> {
   const paths = agentPaths(agent, scope, project);
   if (!paths.rules || !existsSync(paths.rules)) return null;
-  const text = await Bun.file(paths.rules).text();
-  const template = (await Bun.file(RULES_TEMPLATE).text()).trim();
+  const text = readFileSync(paths.rules, "utf8");
+  const template = readFileSync(RULES_TEMPLATE, "utf8").trim();
   const body = paths.rulesOwned ? text.replace(/^---[\s\S]*?---\s*/, "").trim() : extractBlock(text);
   if (body === null) return null;
   const section = AGENT_LABEL[agent];
@@ -256,12 +264,14 @@ async function hookChecks(project: string): Promise<{ checks: Check[]; installed
     writeFileSync(big, "x".repeat(20_000));
     writeFileSync(small, "x");
     const decide = (file: string) => {
-      const proc = Bun.spawnSync(shellCommand(command), {
-        stdin: new TextEncoder().encode(JSON.stringify({ tool_name: "Read", tool_input: { file_path: file }, cwd: scratch })),
-        stdout: "pipe",
+      const [shell, ...args] = shellCommand(command);
+      const proc = spawnSync(shell!, args, {
+        input: JSON.stringify({ tool_name: "Read", tool_input: { file_path: file }, cwd: scratch }),
+        encoding: "utf8",
         env: { ...process.env, SIEVE_HOOKS: "" },
+        windowsHide: true,
       });
-      return proc.stdout.toString().includes('"deny"');
+      return (proc.stdout ?? "").includes('"deny"');
     };
     const works = decide(big) && !decide(small);
     checks.push(
@@ -295,8 +305,8 @@ async function sessionHookChecks(files: string[]): Promise<Check[]> {
     const missing = SESSION_HOOK_EVENTS.filter((e) => !commandFor(e));
     const scratch = realpathSync(mkdtempSync(join(tmpdir(), "sieve-doctor-session-")));
     const env = { ...process.env, SIEVE_HOME: join(scratch, ".sieve"), SIEVE_HOOKS: "", SIEVE_SESSION: "" };
-    const send = (payload: object) =>
-      Bun.spawnSync(shellCommand(command), { stdin: new TextEncoder().encode(JSON.stringify(payload)), stdout: "pipe", env }).stdout.toString();
+    const [shell, ...args] = shellCommand(command);
+    const send = (payload: object) => spawnSync(shell!, args, { input: JSON.stringify(payload), encoding: "utf8", env, windowsHide: true }).stdout ?? "";
     send({ hook_event_name: "UserPromptSubmit", session_id: "doctor-first", cwd: scratch, prompt: "doctor session check" });
     const injected = send({ hook_event_name: "SessionStart", session_id: "doctor-second", cwd: scratch, source: "startup" });
     checks.push(
@@ -360,7 +370,20 @@ export async function collectChecks(project: string, opts: { e2e?: boolean } = {
   }
   const hooks = await hookChecks(project);
   checks.push(...hooks.checks);
-  if (hooks.installed && !claudeServer) {
+  const plugin = await sievePluginSettings(project);
+  if (plugin) {
+    configured++;
+    checks.push({ section: AGENT_LABEL.claude, status: "ok", title: "sieve plugin enabled (brings the MCP server, rules and hooks)", detail: tilde(plugin) });
+    if (claudeServer || hooks.installed) {
+      checks.push({
+        section: AGENT_LABEL.claude,
+        status: "warn",
+        title: "sieve setup entries exist next to the plugin",
+        detail: "the MCP server or hooks run twice",
+        fix: "sieve upgrade --uninstall (the plugin stays), then sieve setup again for Cursor or Gemini CLI if you use them",
+      });
+    }
+  } else if (hooks.installed && !claudeServer) {
     checks.push({ section: AGENT_LABEL.claude, status: "warn", title: "hook installed but Claude Code has no sieve MCP server", detail: "the hook would point the agent at tools it does not have", fix: "sieve setup" });
   }
   if (!configured) {

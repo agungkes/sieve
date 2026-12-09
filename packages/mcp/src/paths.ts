@@ -1,7 +1,9 @@
 import { homedir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { basename, dirname, join } from "node:path";
+import { sha256 } from "./runtime";
 
-/** Read at call time: Bun keeps os.homedir()'s startup value, which would ignore HOME overrides. */
+/** Read at call time: os.homedir() can keep its startup value, which would ignore HOME overrides. */
 export const userHome = (): string => process.env.HOME || homedir();
 
 /** Everything sieve stores on this machine (daemon socket, per-project indexes); `SIEVE_HOME` moves it. */
@@ -13,12 +15,12 @@ const slug = (value: string) =>
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^[-.]+|-+$/g, "")
     .slice(0, 40) || "root";
-const shortHash = (value: string) => new Bun.CryptoHasher("sha256").update(value).digest("hex").slice(0, 8);
+const shortHash = (value: string) => sha256(value).slice(0, 8);
 
 function git(root: string, args: string[]): string | null {
   try {
-    const proc = Bun.spawnSync(["git", "-C", root, ...args], { stdout: "pipe", stderr: "ignore" });
-    return proc.exitCode === 0 ? proc.stdout.toString().trim() || null : null;
+    const proc = spawnSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    return proc.status === 0 ? proc.stdout.trim() || null : null;
   } catch {
     return null;
   }

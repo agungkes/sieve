@@ -1,0 +1,28 @@
+{
+  "name": "sieve",
+  "version": "0.1.1",
+  "description": "Keeps large tool output out of Claude's context: sandboxed execution with indexed output, full-text search, memories and an automatic session journal, with optional sync to a sieve cloud project.",
+  "author": {
+    "name": "agungkes"
+  },
+  "homepage": "https://github.com/agungkes/sieve",
+  "repository": "https://github.com/agungkes/sieve",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "context",
+    "search",
+    "memory"
+  ],
+  "mcpServers": {
+    "sieve": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/cli.mjs"
+      ],
+      "env": {
+        "SIEVE_ROOT": "${CLAUDE_PROJECT_DIR}"
+      }
+    }
+  }
+}

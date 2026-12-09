@@ -24,7 +24,7 @@ const USAGE = `usage:
   sieve daemon status|stop
   sieve setup-hooks [dir]                    only the Claude Code hook and CLAUDE.md rules, no prompts`;
 
-const [command, ...rest] = Bun.argv.slice(2);
+const [command, ...rest] = process.argv.slice(2);
 
 try {
   if (command === "setup") {
@@ -56,7 +56,7 @@ try {
   } else if (command === "daemon" && (rest[0] === "status" || rest[0] === "stop")) {
     await controlDaemon(rest[0]);
   } else if (command === "setup-hooks") {
-    const { installHooks } = await import("../scripts/install-hooks");
+    const { installHooks } = await import("./setup/setup");
     const { settingsPath, rulesPath } = await installHooks(resolve(rest[0] ?? process.cwd()));
     console.log(`sieve hook installed in ${settingsPath}\nsieve rules written to ${rulesPath}`);
   } else if (command === "help" || command === "--help" || command === "-h") {

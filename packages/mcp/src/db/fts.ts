@@ -1,4 +1,5 @@
-import type { Database } from "bun:sqlite";
+import type { Database } from "./sqlite";
+import { sha256 } from "../runtime";
 import {
   byteLen,
   type Chunk,
@@ -21,7 +22,7 @@ export interface IndexResult {
 }
 
 export function indexContent(db: Database, content: string, opts: { label: string; kind: string }): IndexResult {
-  const sourceId = `src_${new Bun.CryptoHasher("sha256").update(content).digest("hex").slice(0, 12)}`;
+  const sourceId = `src_${sha256(content).slice(0, 12)}`;
   const existing = db
     .query<{ label: string; chunk_count: number; bytes: number }, [string]>(
       "SELECT label, chunk_count, bytes FROM sources WHERE id = ?",

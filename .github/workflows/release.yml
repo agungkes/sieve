@@ -36,10 +36,12 @@ jobs:
         with:
           node-version: 24
       - run: npm install -g npm@latest
+      # bun run check built packages/mcp/dist; prove it on Node before publishing it.
+      - run: node packages/mcp/scripts/smoke.mjs
       - run: bun pm pack --destination ../../npm-dist
         working-directory: packages/core
       - run: bun pm pack --destination ../../npm-dist
         working-directory: packages/mcp
-      # Core first: @agungkes/sieve depends on the exact core version. The ./ keeps npm from reading a GitHub shorthand.
+      # The ./ keeps npm from reading the path as a GitHub owner/repo shorthand.
       - run: npm publish ./npm-dist/agungkes-sieve-core-*.tgz --access public
       - run: npm publish ./npm-dist/agungkes-sieve-[0-9]*.tgz --access public

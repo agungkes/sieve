@@ -1,23 +1,23 @@
 {
   "name": "@agungkes/sieve",
   "version": "0.1.1",
-  "description": "MCP server that keeps large output out of the agent's context: code mode over a typed sdk, an SQLite FTS5 output sieve, memory and an automatic session journal. Runs on Bun.",
+  "description": "MCP server that keeps large output out of the agent's context: code mode over a typed sdk, an SQLite FTS5 output sieve, memory and an automatic session journal. Runs on Node 24+ or Bun.",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "sieve": "src/index.ts"
+    "sieve": "dist/cli.mjs"
   },
   "files": [
-    "src",
-    "hooks",
+    "dist",
     "templates",
-    "scripts/install-hooks.ts",
+    "hooks/hooks.json",
+    ".claude-plugin",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {
-    "bun": ">=1.2.0"
+    "node": ">=24.2.0"
   },
   "keywords": [
     "mcp",
@@ -27,7 +27,7 @@
     "gemini-cli",
     "context",
     "fts5",
-    "bun"
+    "node"
   ],
   "repository": {
     "type": "git",
@@ -45,14 +45,18 @@
     "start": "bun run src/index.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "check": "tsc --noEmit && bun test && bun build src/index.ts --no-bundle --outdir dist",
+    "build": "bun scripts/build.ts",
+    "smoke": "bun scripts/smoke.mjs",
+    "check": "tsc --noEmit && bun test && bun scripts/build.ts && bun scripts/smoke.mjs",
     "setup:hooks": "bun run scripts/install-hooks.ts"
   },
-  "dependencies": {
+  "devDependencies": {
+    "@agungkes/sieve-core": "workspace:*",
     "@clack/prompts": "^1.9.0",
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/server": "^2.4.0",
-    "@agungkes/sieve-core": "workspace:*",
+    "@types/picomatch": "^4.0.3",
+    "picomatch": "^4.0.7",
     "zod": "^4.6.7"
   }
 }
