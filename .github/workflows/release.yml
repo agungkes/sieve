@@ -40,6 +40,6 @@ jobs:
         working-directory: packages/core
       - run: bun pm pack --destination ../../npm-dist
         working-directory: packages/mcp
-      # Core first: @agungkes/sieve depends on the exact core version.
-      - run: npm publish npm-dist/agungkes-sieve-core-*.tgz --access public
-      - run: npm publish npm-dist/agungkes-sieve-[0-9]*.tgz --access public
+      # Core first: @agungkes/sieve depends on the exact core version. The ./ keeps npm from reading a GitHub shorthand.
+      - run: npm publish ./npm-dist/agungkes-sieve-core-*.tgz --access public
+      - run: npm publish ./npm-dist/agungkes-sieve-[0-9]*.tgz --access public
