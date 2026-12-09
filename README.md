@@ -29,7 +29,8 @@ Per workspace: `bun run --filter @agungkes/sieve check`, `bun run --filter @siev
 
 ## Docs
 
-- MCP server, tools, client configs: [`packages/mcp/README.md`](packages/mcp/README.md)
+- MCP server install, tools, commands: [`packages/mcp/README.md`](packages/mcp/README.md)
+- MCP server internals, client configs, security model: [`packages/mcp/ARCHITECTURE.md`](packages/mcp/ARCHITECTURE.md)
 - Cloud API, deploy, API keys: [`apps/cloud/README.md`](apps/cloud/README.md)
 
 ## Changing the protocol
