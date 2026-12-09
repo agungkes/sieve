@@ -1,5 +1,11 @@
 # @agungkes/sieve
 
+## 0.2.1
+
+### Patch Changes
+
+- The README starts with the Claude Code plugin and lists what still needs the `sieve` CLI next to it (cloud login and link, doctor, moving off `sieve setup`).
+
 ## 0.2.0
 
 ### Minor Changes
