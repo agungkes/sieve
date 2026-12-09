@@ -204,10 +204,12 @@ export async function runSetup(argv: string[]): Promise<void> {
   });
   const project = resolve(values.dir ?? process.cwd());
   const skip = new Set(values.skip.split(",").map((s) => s.trim()));
+  // Remote gives up shell, files and hooks, so it is only for machines that cannot run the local server.
+  const mode = (values.mode ?? "local") as Mode;
+  if (mode !== "local" && mode !== "remote") throw new Error("--mode must be local or remote");
 
   if (values.yes || !process.stdin.isTTY) {
     if (!values.yes) throw new Error("No terminal for prompts; rerun with --yes and flags (see --help in the README).");
-    const mode = (values.mode ?? "local") as Mode;
     const opts: SetupOptions = {
       project,
       agents: (values.agents?.split(",").map((a) => a.trim()) as Agent[] | undefined) ?? detectAgents(project),
@@ -237,16 +239,6 @@ export async function runSetup(argv: string[]): Promise<void> {
       required: true,
     }),
   ) as Agent[];
-
-  const mode = ask(
-    await p.select({
-      message: "How should they connect?",
-      options: [
-        { value: "local", label: "Local (stdio)", hint: "all 10 tools: runs commands and reads files here; can still sync to sieve cloud" },
-        { value: "remote", label: "Remote (HTTP)", hint: "5 cloud tools (memory, search, index); cannot run commands or read files on this machine" },
-      ],
-    }),
-  ) as Mode;
 
   let cloudUrl: string | undefined;
   let key: string | undefined;
