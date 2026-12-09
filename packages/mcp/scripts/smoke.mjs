@@ -59,4 +59,7 @@ if (!start.includes("smoke prompt") || !start.includes("## sieve")) fail(`sessio
 else console.log("hooks ok");
 
 execFileSync(process.execPath, [join(dist, "cli.mjs"), "daemon", "stop"], { env, stdio: "ignore" });
-rmSync(temp, { recursive: true, force: true });
+// Windows keeps the index locked for a moment after the daemon exits; a leftover temp dir is not a failure.
+try {
+  rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+} catch {}
