@@ -2,6 +2,12 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Runtimes: Node and Bun, not Bun only
+
+- Users run `@agungkes/sieve` on **Node 24.2+ or Bun**. The published package is the `dist/*.mjs` bundles (no dependencies), started with `node`, `npx`, `bunx` or the `sieve` bin; the Claude Code plugin runs them with `node`. Never assume Bun is installed on a user's machine.
+- Contributors need Bun: the repo is a Bun workspace, tests are `bun test`, and `bun run src/index.ts` runs the TypeScript sources directly. Bun APIs are fine in tests and `scripts/`, never in `packages/mcp` runtime code or `packages/core` (see Constraints).
+- A change to runtime code is done only when `bun run check` passes (it builds dist and smoke-tests it on Bun) and `node packages/mcp/scripts/smoke.mjs` passes on Node 24, which CI also runs on Ubuntu, macOS and Windows.
+
 ## Commands
 
 Bun workspace (`apps/*`, `packages/*`). Run from the repo root unless noted.
