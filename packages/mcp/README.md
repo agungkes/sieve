@@ -1,6 +1,6 @@
 # sieve
 
-A local MCP server for Node.js and Bun. It keeps the model's tool list at eight entries, keeps large outputs out of the context window, and remembers notes across sessions with optional cloud sync.
+A local MCP server for Node.js and Bun. It keeps the model's tool list at ten entries, keeps large outputs out of the context window, and remembers notes across sessions with optional cloud sync.
 
 - **Code mode.** Instead of one MCP tool per API endpoint, the model calls `sieve_discover` to read the TypeScript signatures it needs, then writes one script for `sieve_execute`. The script gets a typed `sdk` object (HTTP, REST/OpenAPI clients, GitHub, project files, git), so it can call several APIs, loop and filter in a single turn and print only the result.
 - **Memory.** `sieve_remember` stores notes by key in the same SQLite file; `sieve_recall` finds them again. With `SIEVE_CLOUD_URL` set, notes sync between machines through a background outbox, and the server keeps working offline.
@@ -14,6 +14,31 @@ Everything runs locally and deterministically: chunking, HTML to Markdown, summa
 
 Needs [Node.js](https://nodejs.org) 24.2 or newer, or [Bun](https://bun.sh) 1.2 or newer.
 
+### Claude Code: the plugin
+
+The plugin is the quickest way to use sieve in Claude Code. It is listed in the [agungkes/sieve-plugins](https://github.com/agungkes/sieve-plugins) marketplace, which installs this package from npm:
+
+```
+/plugin marketplace add agungkes/sieve-plugins
+/plugin install sieve@sieve-plugins
+```
+
+Start a new session afterwards. The plugin runs `node`, so it needs Node 24.2 or newer on `PATH`. It brings everything `sieve setup` would write for Claude Code, so you do not run `sieve setup` for Claude Code:
+
+- the MCP server (`node ${CLAUDE_PLUGIN_ROOT}/dist/cli.mjs`, with `SIEVE_ROOT=${CLAUDE_PROJECT_DIR}`), declared in `.claude-plugin/plugin.json`;
+- the `PreToolUse` hook for `Read`, `WebFetch` and `Bash`, and the session journal hook on `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` (`hooks/hooks.json`);
+- the agent rules: a plugin cannot edit `CLAUDE.md`, so the session hook injects `templates/AGENT_RULES.md` on `SessionStart`.
+
+The plugin follows the npm version; update it with `/plugin` or `claude plugin update sieve@sieve-plugins`.
+
+The plugin does not put the `sieve` command on `PATH`. Run it with `npx @agungkes/sieve <command>` (or install the package, below) for what the plugin does not cover:
+
+- **Cloud sync:** `sieve login`, then `sieve link` in each repository. Both write to `~/.sieve`, which the plugin's server reads.
+- **Checks:** `sieve doctor` counts the plugin as configured.
+- **Moving from `sieve setup` to the plugin:** run `sieve upgrade --uninstall` once so setup's own Claude Code entries do not run next to the plugin's (the plugin stays; `sieve doctor` warns while both exist). Run `sieve setup` again afterwards if you also use Cursor or Gemini CLI.
+
+### Cursor, Gemini CLI, or Claude Code without the plugin
+
 ```sh
 npm install -g @agungkes/sieve     # or: bun add -g @agungkes/sieve
 cd /path/to/your/project
@@ -21,33 +46,18 @@ sieve setup     # connect Claude Code, Cursor or Gemini CLI
 sieve doctor    # check the result
 ```
 
-`npx @agungkes/sieve` (or `bunx @agungkes/sieve`) runs it without installing, which is fine for trying `doctor` or a session. Install globally before `sieve setup`: configs written from an npx or bunx run would point into a temporary cache, and setup warns when it detects one.
+`sieve setup` skips Claude Code (MCP server, rules and hooks) when the settings enable a plugin whose key starts with `sieve@` (the most specific of `.claude/settings.local.json`, `.claude/settings.json` and `~/.claude/settings.json` wins), and still configures Cursor and Gemini CLI.
 
-The npm package ships bundles in `dist/` (`cli.mjs`, both hooks and the script `sdk`) with every dependency inlined, so it installs no runtime dependencies.
+`npx @agungkes/sieve` (or `bunx @agungkes/sieve`) runs it without installing, which is fine for trying `doctor` or a session. Install globally before `sieve setup`: configs written from an npx or bunx run would point into a temporary cache, and setup warns when it detects one.
 
 Update with `npm install -g @agungkes/sieve@latest` (or `bun add -g @agungkes/sieve@latest`), then run `sieve upgrade` (or call the `sieve_upgrade` tool) so every agent config, rule and hook matches the new version.
 
-Two ways to connect:
+The npm package ships bundles in `dist/` (`cli.mjs`, both hooks and the script `sdk`) with every dependency inlined, so it installs no runtime dependencies.
 
-- **stdio (this package).** Each MCP client session starts `sieve`, which is a thin proxy to one shared daemon per machine. All ten tools, local files and shell.
-- **HTTP (remote).** Point the client at the `/mcp` endpoint of the deployed `apps/cloud` Worker. Memory, search and indexing straight from D1, nothing to install; no shell or file tools. See `apps/cloud/README.md`.
+### stdio or HTTP
 
-### Claude Code plugin
-
-This package is also a Claude Code plugin, listed in the [agungkes/sieve-plugins](https://github.com/agungkes/sieve-plugins) marketplace, which installs it from npm (`@agungkes/sieve`):
-
-```
-/plugin marketplace add agungkes/sieve-plugins
-/plugin install sieve@sieve-plugins
-```
-
-The plugin brings everything `sieve setup` would write for Claude Code:
-
-- the MCP server (`node ${CLAUDE_PLUGIN_ROOT}/dist/cli.mjs`, with `SIEVE_ROOT=${CLAUDE_PROJECT_DIR}`), declared in `.claude-plugin/plugin.json`;
-- the `PreToolUse` hook for `Read`, `WebFetch` and `Bash`, and the session journal hook on `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` (`hooks/hooks.json`);
-- the agent rules: a plugin cannot edit `CLAUDE.md`, so the session hook injects `templates/AGENT_RULES.md` on `SessionStart`.
-
-The plugin runs `node`, so it needs Node 24 or newer on `PATH`. `sieve setup` skips Claude Code (MCP server, rules and hooks) when the settings enable a plugin whose key starts with `sieve@` (the most specific of `.claude/settings.local.json`, `.claude/settings.json` and `~/.claude/settings.json` wins), and still configures Cursor and Gemini CLI. `sieve doctor` counts the plugin as configured and warns when setup's own Claude Code entries exist next to it; fix that with `sieve upgrade --uninstall` (the plugin stays), then run `sieve setup` again for Cursor or Gemini CLI.
+- **stdio (this package, the plugin and `sieve setup`).** Each MCP client session starts `sieve`, which is a thin proxy to one shared daemon per machine. All ten tools, local files and shell.
+- **HTTP (remote).** Point the client at the `/mcp` endpoint of the deployed `apps/cloud` Worker (`sieve setup --mode remote --cloud-url URL` writes that config). Memory, search and indexing straight from D1, nothing to install; no shell or file tools. See `apps/cloud/README.md`.
 
 ## Tools
 
