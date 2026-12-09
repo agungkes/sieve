@@ -34,7 +34,14 @@ Two ways to connect:
 
 ### Claude Code plugin
 
-This package is also a Claude Code plugin, listed in a separate marketplace repository that installs it from npm (`@agungkes/sieve`). The plugin brings everything `sieve setup` would write for Claude Code:
+This package is also a Claude Code plugin, listed in the [agungkes/sieve-plugins](https://github.com/agungkes/sieve-plugins) marketplace, which installs it from npm (`@agungkes/sieve`):
+
+```
+/plugin marketplace add agungkes/sieve-plugins
+/plugin install sieve@sieve-plugins
+```
+
+The plugin brings everything `sieve setup` would write for Claude Code:
 
 - the MCP server (`node ${CLAUDE_PLUGIN_ROOT}/dist/cli.mjs`, with `SIEVE_ROOT=${CLAUDE_PROJECT_DIR}`), declared in `.claude-plugin/plugin.json`;
 - the `PreToolUse` hook for `Read`, `WebFetch` and `Bash`, and the session journal hook on `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` (`hooks/hooks.json`);
