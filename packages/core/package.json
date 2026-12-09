@@ -1,6 +1,6 @@
 {
   "name": "@agungkes/sieve-core",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Shared core of sieve: sync protocol schemas, Markdown/code-aware chunker, HTML to Markdown, FTS query building and rank fusion.",
   "license": "MIT",
   "type": "module",
