@@ -1,5 +1,11 @@
 # @agungkes/sieve
 
+## 0.2.2
+
+### Patch Changes
+
+- A shorter README: requirements, quick start (plugin first), tools, commands, cloud sync, configuration and privacy. Internals moved out of the published docs.
+
 ## 0.2.1
 
 ### Patch Changes

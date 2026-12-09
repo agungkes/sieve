@@ -1,6 +1,6 @@
 {
   "name": "sieve",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Keeps large tool output out of Claude's context: sandboxed execution with indexed output, full-text search, memories and an automatic session journal, with optional sync to a sieve cloud project.",
   "author": {
     "name": "agungkes"
