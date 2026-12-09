@@ -41,7 +41,7 @@ export async function runLogin(argv: string[]): Promise<void> {
   p.intro("sieve login");
   const raw =
     known ??
-    cancelled(await p.text({ message: "sieve cloud URL", placeholder: "https://sieve-cloud.<account>.workers.dev", validate: (v) => (v?.trim() ? undefined : "required") }));
+    cancelled(await p.text({ message: "sieve cloud URL", placeholder: "https://sieve.example.com", validate: (v) => (v?.trim() ? undefined : "required") }));
   await loginInteractive(normalizeUrl(raw));
   p.outro("Run sieve link in a repo to sync it with a cloud project.");
 }

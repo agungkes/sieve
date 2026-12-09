@@ -242,8 +242,8 @@ export async function runSetup(argv: string[]): Promise<void> {
     await p.select({
       message: "How should they connect?",
       options: [
-        { value: "local", label: "Local (stdio)", hint: "all 8 tools incl. shell and files, shared daemon on this machine" },
-        { value: "remote", label: "Remote (HTTP)", hint: "sieve cloud /mcp: memory, search, index; nothing to run locally" },
+        { value: "local", label: "Local (stdio)", hint: "all 10 tools: runs commands and reads files here; can still sync to sieve cloud" },
+        { value: "remote", label: "Remote (HTTP)", hint: "5 cloud tools (memory, search, index); cannot run commands or read files on this machine" },
       ],
     }),
   ) as Mode;
@@ -259,7 +259,7 @@ export async function runSetup(argv: string[]): Promise<void> {
       ask(
         await p.text({
           message: "sieve cloud URL",
-          placeholder: "https://sieve-cloud.<account>.workers.dev",
+          placeholder: "https://sieve.example.com",
           initialValue: readCredentials()?.cloud_url,
           validate: (v) => {
             try {
