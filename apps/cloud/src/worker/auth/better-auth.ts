@@ -10,7 +10,6 @@ import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/admin/access";
 import type { Env } from "@worker/env";
 import { hashPassword, verifyPassword } from "./password";
-import { deleteProjectData } from "@worker/db/store";
 import { fetchClientMetadataResource } from "@worker/lib/fetch";
 
 /** Header the console sends on sign-up from an invite link; the hook below checks it against the invitation. */
@@ -28,7 +27,7 @@ export type SignupPolicy = "open" | "invite-only";
 
 export const signupPolicy = (env: Env): SignupPolicy => (env.ALLOW_SIGNUP === "false" ? "invite-only" : "open");
 
-/** Platform role on the user row (admin plugin). Distinct from the project roles owner/admin/member. */
+/** Platform role on the user row (admin plugin). Distinct from the workspace and project roles owner/admin/member. */
 export const SUPERADMIN = "superadmin";
 export const isSuperadmin = (role: unknown) => typeof role === "string" && role.split(",").includes(SUPERADMIN);
 
@@ -36,7 +35,7 @@ export const isSuperadmin = (role: unknown) => typeof role === "string" && role.
 export const mcpResource = (env: Env) => `${new URL(env.BETTER_AUTH_URL).origin}/mcp`;
 /** Scope /mcp requires. Tokens are already bound to one project and to /mcp; the scope is what consent names. */
 export const MCP_SCOPE = "sieve";
-/** Access-token claim with the organization id the user picked on /oauth/project. */
+/** Access-token claim with the project id the user picked on /oauth/project. */
 export const PROJECT_CLAIM = "sieve_project";
 
 // One per isolate: the plugin keeps its metadata cache and fetch budgets in memory, and createAuth runs per request.
@@ -50,7 +49,7 @@ async function assertSignupAllowed(env: Env, invitationId: string | null | undef
     ? await env.DB.prepare("SELECT status, expiresAt FROM invitation WHERE id = ?").bind(invitationId).first<{ status: string; expiresAt: string }>()
     : null;
   if (invite?.status !== "pending" || new Date(invite.expiresAt).getTime() <= Date.now()) {
-    throw new APIError("FORBIDDEN", { message: "Sign-up needs an invite link. Ask a project owner or admin for one." });
+    throw new APIError("FORBIDDEN", { message: "Sign-up needs an invite link. Ask a workspace or project admin for one." });
   }
 }
 
@@ -63,7 +62,7 @@ const platformRoles = {
 
 function assertSlug(slug: unknown): void {
   if (slug !== undefined && !projectIdSchema.safeParse(slug).success) {
-    throw new APIError("BAD_REQUEST", { message: "Project id: 1-100 characters of letters, digits, _ . or -" });
+    throw new APIError("BAD_REQUEST", { message: "Workspace id: 1-100 characters of letters, digits, _ . or -" });
   }
 }
 
@@ -98,6 +97,8 @@ export function createAuth(env: Env) {
         },
       },
     },
+    // The project picked on /oauth/project. Set only by POST /api/oauth/project, which checks access to it.
+    session: { additionalFields: { activeProjectId: { type: "string", required: false, input: false } } },
     plugins: [
       // `sieve login` (RFC 8628): the CLI gets a session token, mints an API key with it, then signs the session out.
       deviceAuthorization({
@@ -114,13 +115,19 @@ export function createAuth(env: Env) {
         defaultRole: "user",
         bannedUserMessage: "This account is banned. Ask whoever runs this sieve cloud if you think that is a mistake.",
       }),
+      // An organization is a workspace; projects are our own tables one level below it (migrations/0012_workspaces.sql).
       organization({
         // Invite links are shared by hand: there is no email service.
         sendInvitationEmail: async () => {},
         organizationHooks: {
           beforeCreateOrganization: async ({ organization }) => assertSlug(organization.slug),
           beforeUpdateOrganization: async ({ organization }) => assertSlug(organization.slug),
-          afterDeleteOrganization: async ({ organization }) => deleteProjectData(env.DB, organization.id),
+          // Deleting a workspace must never take projects and their data with it.
+          beforeDeleteOrganization: async ({ organization }) => {
+            if (await env.DB.prepare("SELECT 1 AS yes FROM projects WHERE workspace_id = ? LIMIT 1").bind(organization.id).first()) {
+              throw new APIError("CONFLICT", { message: "This workspace still has projects. Move or delete them first." });
+            }
+          },
         },
       }),
       // Signing keys (and /jwks) for the OAuth access tokens below.
@@ -136,15 +143,15 @@ export function createAuth(env: Env) {
         postLogin: {
           page: "/oauth/project",
           shouldRedirect: async ({ user, session, isContinuation }) => {
-            const active = (session.activeOrganizationId as string | null | undefined) ?? "";
-            const row = await env.DB.prepare("SELECT count(*) AS n, coalesce(sum(organizationId = ?), 0) AS active FROM member WHERE userId = ?")
+            const active = (session.activeProjectId as string | null | undefined) ?? "";
+            const row = await env.DB.prepare("SELECT count(*) AS n, coalesce(sum(project_id = ?), 0) AS active FROM project_access WHERE user_id = ?")
               .bind(active, user.id)
               .first<{ n: number; active: number }>();
             if (!row?.active) return true;
             return !isContinuation && row.n > 1;
           },
           consentReferenceId: ({ session }) => {
-            const active = session.activeOrganizationId as string | null | undefined;
+            const active = session.activeProjectId as string | null | undefined;
             if (!active) throw new APIError("BAD_REQUEST", { message: "Pick a project first." });
             return active;
           },

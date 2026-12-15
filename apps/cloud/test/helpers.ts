@@ -43,11 +43,17 @@ export async function user(env: TestEnv, email: string, headers: Record<string, 
   return res.cookie;
 }
 
-export async function createProject(env: TestEnv, cookie: string, slug: string): Promise<{ id: string; slug: string }> {
-  const res = await call(env, cookie, "POST", "/api/auth/organization/create", { name: slug, slug });
-  if (res.status !== 200) throw new Error(`create project ${slug} failed: ${res.status} ${JSON.stringify(res.body)}`);
+export async function createProject(env: TestEnv, cookie: string, slug: string, workspaceId?: string): Promise<{ id: string; slug: string; workspace_id: string }> {
+  const res = await call(env, cookie, "POST", "/api/projects", { name: slug, slug, workspace_id: workspaceId });
+  if (res.status !== 201) throw new Error(`create project ${slug} failed: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body;
 }
+
+/** Invites to the project `slug`, or to a whole workspace with `{ workspace: id }`. */
+export const invite = (env: TestEnv, cookie: string, to: string | { workspace: string }, email: string, role = "member") =>
+  call(env, cookie, "POST", typeof to === "string" ? `/api/projects/${to}/invitations` : `/api/workspaces/${to.workspace}/invitations`, { email, role });
+export const accept = (env: TestEnv, cookie: string, invitationId: string) => call(env, cookie, "POST", `/api/invitations/${invitationId}/accept`);
+export const revoke = (env: TestEnv, cookie: string, invitationId: string) => call(env, cookie, "DELETE", `/api/invitations/${invitationId}`);
 
 export async function mintKey(env: TestEnv, cookie: string, slug: string, label = "test"): Promise<string> {
   const res = await call(env, cookie, "POST", `/api/projects/${slug}/keys`, { label });

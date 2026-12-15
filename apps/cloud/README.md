@@ -8,7 +8,7 @@ Cloud side of sieve, running on Cloudflare Workers with D1. One Worker serves:
 - a platform admin page (`/admin`) for super admins: users and projects as metadata, bans, project deletion, an audit log,
 - the JSON API behind it: better-auth under `/api/auth/*`, project data under `/api/projects/*`, invitations under `/api/invitations/*` and the super admin API under `/api/admin/*`.
 
-Work is split into projects. Anyone can sign up with email and password and create projects; people join other projects through invite links, with a role, and each person creates their own API keys per project.
+Work is split into workspaces, and each workspace holds projects. Anyone can sign up with email and password and create both. People join through invite links: a workspace link opens every project in it, a project link opens that project only. Each person creates their own API keys per project.
 
 ## Layout
 
@@ -27,7 +27,8 @@ src/
       mcp.ts                 /mcp (project API keys or OAuth access tokens)
       auth.ts                /api/auth/* (better-auth), OAuth discovery under /.well-known/*, /api/signup-policy
       invitations.ts         /api/invitations/*
-      projects.ts            /api/projects/* (console data, keys, invitations list)
+      projects.ts            /api/projects/* (console data, keys, members, invitations, moving and deleting)
+      workspaces.ts          /api/workspaces/* (creating, invitations)
       admin.ts               /api/admin/* and the super admin gate
       pages.tsx              the HTML shell for every console path
     auth/                    better-auth instance, password hashing, API key lookup
@@ -41,12 +42,12 @@ src/
       sign-in/  sign-up/     /sign-in, /sign-up
       invite/                /invite/:id
       oauth/project/  oauth/consent/   /oauth/* (remote MCP sign-in: pick the project, approve the client)
-      projects/              /projects (list and create)
+      projects/              /projects (list by workspace, create projects and workspaces)
+      workspace/             /workspaces/:id (its projects, members, invitations, name)
       project/memories/      /projects/:slug/memories
       project/sources/       /projects/:slug/sources and /projects/:slug/sources/:sourceId
-      project/members/       /projects/:slug/members
-      project/invitations/   /projects/:slug/invitations
-      project/keys/          /projects/:slug/keys
+      project/admin/         /projects/:slug/admin (members and invitations)
+      project/settings/      /projects/:slug/settings (connect, keys, workspace)
       admin/users/  admin/projects/  admin/audit/    /admin/* (super admins only)
       not-found/             any other console URL
     components/              pieces used by several pages: project and admin layouts, links, confirmations, status messages
@@ -180,25 +181,45 @@ These are wall times on a laptop, so they include local D1 I/O; the hashing shar
 
 Security note: 50,000 iterations is below OWASP's current guidance for PBKDF2-SHA256 (600,000), so a stolen database is cheaper to brute-force than with a stronger setting. It was chosen to fit the free plan's CPU limit. Each stored hash records its own iteration count, so raising the count later (Cloudflare's Web Crypto accepts at most 100,000) breaks no existing password; older hashes keep their count until the user's password is set again, because better-auth has no rehash-on-login hook.
 
-## Projects and roles
+## Workspaces, projects and roles
 
-A project is a better-auth organization. Its slug is the project id that `SIEVE_PROJECT_ID` and the sync protocol's `project_id` refer to. Data rows (`events`, `memories`, shared sources, keys) are keyed by the organization's id, which never changes, so renaming the slug rewrites nothing. The sync API accepts either the slug or the id as `project_id`.
+A workspace is a better-auth organization. Projects are our own tables one level below it (`projects`, `project_members`, migration `0012`). A project's slug is the project id that `SIEVE_PROJECT_ID` and the sync protocol's `project_id` refer to. Data rows (`events`, `memories`, shared sources, keys) are keyed by the project's internal id, which never changes, so renaming the slug or moving the project rewrites nothing. The sync API accepts either the slug or the id as `project_id`.
 
-| | Owner | Admin | Member |
+A person can open a project in two ways:
+
+| Invited to | Opens |
+|---|---|
+| The workspace | Every project in it, including ones created later |
+| One project | That project. Its siblings and the workspace's member list stay hidden (404 or 403) |
+
+When both apply, the higher role wins. The SQL view `project_access (project_id, user_id, role)` is the only place this rule is written; API keys, the console, OAuth on `/mcp` and the admin pages all read it. A new query that decides who may see a project must use it too, never `member` or `project_members` directly.
+
+| In a project | Owner | Admin | Member |
 |---|---|---|---|
 | Read and write project data (sync, `/mcp`, console) | yes | yes | yes |
 | Create and revoke their own API keys | yes | yes | yes |
 | See and revoke every key in the project, legacy keys included | yes | yes | no |
-| Create and revoke invite links | yes | yes | no |
-| Remove members, change roles of members and admins | yes | yes | no |
+| Create and revoke invite links to the project | yes | yes | no |
+| Remove people invited to the project, change roles of members and admins | yes | yes | no |
 | Change an owner's role, remove an owner, make someone owner | yes | no | no |
 | Delete the project (its data and keys go with it) | yes | no | no |
 
-These are the organization plugin's default roles, enforced by better-auth for membership actions and by the Worker for keys and data. Every `/api/projects/:project/*` route checks the session, the membership and, where needed, the role, and every query is limited to that project. A project's last owner cannot leave or be removed.
+| In a workspace | Owner | Admin | Member |
+|---|---|---|---|
+| Their role in every project of the workspace | owner | admin | member |
+| Create projects in it (the creator owns the new project) | yes | yes | yes |
+| Invite people to the workspace, remove members, rename it | yes | yes | no |
+| Move a project to another workspace they belong to | yes | yes | no |
+| Delete the workspace, once it has no projects left | yes | no | no |
+
+- Workspace membership, renaming, leaving and deleting are better-auth's organization routes with its default roles. Project routes and all invitations are the Worker's. A workspace's last owner cannot leave or be removed.
+- Leaving a workspace, or being removed, ends access to every project in it, including projects that person created. Projects they were also invited to directly stay open to them. The trigger `member_leaves_workspace` does this, so it holds for every way a member row can go.
+- Moving a project gives it to everyone in the new workspace. People who had it only through the old one lose it, and their keys for it stop working.
+- A project created without naming a workspace goes to the user's personal workspace (id `personal_<user id>`), created on first use. It is a normal workspace that starts with one person in it.
 
 ## Invitations
 
-An owner or admin enters the invitee's email and role in the console (Invitations tab) and gets a link, `/invite/<id>`, to send by hand. Nothing is emailed. A link:
+An owner or admin enters the invitee's email and role in the console, on the project's Admin page or on the workspace's page, and gets a link to that project or that workspace, `/invite/<id>`, to send by hand. Nothing is emailed. A link:
 
 - expires after 48 hours,
 - works once,
@@ -207,13 +228,13 @@ An owner or admin enters the invitee's email and role in the console (Invitation
 
 The email entered when creating the link is a label. With open sign-up, checking it would not prove anything (anyone could register that address first and accept), so the link itself is the secret: share it only with the person it is for. Link ids are 32 random characters from a 62-symbol alphabet drawn with `crypto.getRandomValues` (about 190 bits), so they cannot be guessed.
 
-The Invitations tab lists pending links (revocable) and, for every accepted link, "invited as <label>, joined as <actual email>", with a Remove button while that person is still a member. Accepting goes through the Worker's `/api/invitations/<id>/accept`; better-auth's own invitation routes that trust the email (accept, reject, get, list, list for a user, and get-full-organization, which includes invitation ids) are closed and answer 404.
+The same page lists pending links (revocable) and, for every accepted link, "invited as <label>, joined as <actual email>", with a Remove button while that person is still a member. Both kinds live in the `invitation` table; `project_id` is empty for a workspace link. All of it goes through the Worker's own routes; better-auth's invitation routes (create, cancel, accept, reject, get, list, list for a user, and get-full-organization, which includes invitation ids) know nothing of projects or trust the email, so they are closed and answer 404.
 
 ## API keys
 
 Each member creates their own keys in the console (Settings), or lets `sieve login` create one for a machine (see below). A key belongs to one user and one project. The plaintext (`sk_sieve_...`) is shown once; D1 stores only its SHA-256 hash, with a label, the creation time and when it was last used.
 
-Every sync and `/mcp` request looks the key up in one query that also requires the key's user to still be a member of the project and not banned. Removing a member, a member leaving, or a super admin banning the user makes their keys fail with 401 on the next request; unbanning makes them work again.
+Every sync and `/mcp` request looks the key up in one query that also requires the key's user to still have access to the project and not be banned. Removing a member from the project or its workspace, a member leaving, or a super admin banning the user makes their keys fail with 401 on the next request; unbanning makes them work again.
 
 Keys live in the Worker's own `api_keys` table rather than better-auth's API key plugin. The plugin ships as a separate package, uses its own key format and hashing, and would need a second lookup for the membership check; the existing table already has the `sk_sieve_` format and SHA-256 hashes the local client uses, and one indexed join keeps a full push at 24 D1 queries.
 
@@ -233,7 +254,7 @@ Account keys (`sk_sieve_acct_...`, table `account_keys`, migration `0009`) are p
 | Route | What it does |
 |---|---|
 | `GET /v1/account` | `sieve whoami`: the user and their projects. |
-| `POST /v1/account/projects` | `sieve link`: `{ repo_id \| slug, name?, label }`. With `repo_id` (the local index id, kept in `project_repos`, migration `0010`): joins one of the user's projects linked from that repo, owned ones first, or creates a project they own with slug `<name>-<6 random chars>` (slugs are global in better-auth, repos are per user). With `slug`: joins it if the user is a member, creates it if free, 403 if it belongs to others. Returns a new project key. |
+| `POST /v1/account/projects` | `sieve link`: `{ repo_id \| slug, name?, label, workspace?, ask_workspace? }`. With `repo_id` (the local index id, kept in `project_repos`, migration `0010`): joins one of the user's projects linked from that repo, owned ones first, or creates a project they own with slug `<name>-<6 random chars>` (slugs are global, repos are per user). With `slug`: joins it if the user can open it, creates it if free, 403 if it belongs to others. `workspace` (an id, a name or `personal`) limits the search to that workspace and creates there. Without it a new project goes to the personal workspace, unless `ask_workspace` is set and the user is in other workspaces: then nothing is created and the answer is a 409 with the choices. CLIs from before workspaces send neither field, so they never put a repo in a team's workspace. Returns a new project key. |
 | `DELETE /v1/account/key` | The account key revokes itself (`sieve logout`). |
 
 The console's Profile page lists them as signed-in machines and can revoke them (`GET`/`DELETE /api/account-keys`). `DELETE /v1/key` lets a project key revoke itself. The trade-off of the bearer plugin: while the CLI holds the session token (seconds), that token can call any better-auth endpoint for the account.
@@ -257,21 +278,21 @@ bun run keys superadmin revoke <email> [--local]
 bun run keys superadmin list [--local]
 ```
 
-The person must have signed up first. The role is stored as `superadmin` in the `role` column that better-auth's admin plugin adds to `user`; that name cannot be confused with the project role `admin`. No HTTP route can set it: the admin plugin's own routes (`/api/auth/admin/*`, which include impersonation, role and password changes) answer 404, the plugin marks `role` as not writable by users, and the `superadmin` role is defined with only the permissions to list and ban users and list and revoke sessions. Grants and revokes are written to the audit log as actions by the CLI.
+The person must have signed up first. The role is stored as `superadmin` in the `role` column that better-auth's admin plugin adds to `user`; that name cannot be confused with the workspace and project role `admin`. No HTTP route can set it: the admin plugin's own routes (`/api/auth/admin/*`, which include impersonation, role and password changes) answer 404, the plugin marks `role` as not writable by users, and the `superadmin` role is defined with only the permissions to list and ban users and list and revoke sessions. Grants and revokes are written to the audit log as actions by the CLI.
 
 The page `/admin` and the API under `/api/admin/*` answer exactly like an unknown URL (404, `{"error":"not found"}`) for anyone who is not a super admin, signed in or not.
 
 | Section | Shows | Actions |
 |---|---|---|
 | Users | Name, email, sign-up date, last seen (latest session or key use), banned and reason, projects owned and joined | Ban with a reason (signs them out everywhere, blocks sign-in, stops their API keys), unban, sign out everywhere |
-| Projects | Name, project id, owners, member count, counts of memories, shared sources, chunks, active keys and sync events, last activity | Delete the project after typing its id (data, keys, members and invitations go with it) |
+| Projects | Name, project id, workspace, owners, member count, counts of memories, shared sources, chunks, active keys and sync events, last activity | Delete the project after typing its id (data, keys, members and invitations go with it) |
 | Audit log | Every super admin action and CLI grant or revoke: who, what, on which user or project, the reason, when | |
 
 The admin API never returns memory or chunk text, event payloads, key labels or key hashes; a test walks every admin response and checks that none of them appear. A super admin is otherwise a normal user: they reach a project's data only as a member of it, and their API keys work only for their own projects. Super admins cannot ban themselves or another super admin (revoke the role with the CLI first).
 
 ## Upgrading from per-project keys (migration 0004)
 
-Before accounts, keys were created per project with the CLI. Migration `0004_teams.sql` turns every project id found in the data into an organization whose id and slug are that old id, with no members. Old keys keep working as "legacy keys" (no user) until an owner or admin revokes them in the console, which lists them.
+Before accounts, keys were created per project with the CLI. Migration `0004_teams.sql` turns every project id found in the data into an organization whose id and slug are that old id, with no members, and `0012_workspaces.sql` turns those into projects that are in no workspace, so nobody can open them. Old keys keep working as "legacy keys" (no user) until an owner or admin revokes them in the console, which lists them.
 
 To take over a migrated project, the person signs up first, then someone with Cloudflare access runs:
 
@@ -279,7 +300,13 @@ To take over a migrated project, the person signs up first, then someone with Cl
 bun run keys claim <project_id> <email> [--local]
 ```
 
-This makes that user owner, and only works while the project has no members, so it cannot be used to take over a project that already has an owner. Writes from legacy keys show "by a legacy key" in the console.
+This puts the project in that user's personal workspace, and only works while it is in no workspace, so it cannot be used to take over someone's project. Writes from legacy keys show "by a legacy key" in the console.
+
+## Upgrading to workspaces (migration 0012)
+
+Until `0012_workspaces.sql` every project was an organization. The migration turns each one into a row in `projects` with the same id and slug, and puts it in the personal workspace of its first owner. Everyone keeps exactly the access and role they had, now as project members, and nobody gains any. API keys, `sieve link` folders, live MCP sign-ins and pending invite links keep working. To share projects with a team afterwards: create a workspace, move the projects there (project Settings), and invite people to the workspace.
+
+The old Worker cannot read the new schema. Between `bun run db:migrate` and the end of `bun run deploy` sync and the console answer with errors; local servers keep their outbox and push again later. Note a restore point first: `bunx wrangler d1 time-travel info sieve` prints a bookmark, and `bunx wrangler d1 time-travel restore sieve --bookmark=<bookmark>` goes back to it, losing writes made since. Going back also needs the previous Worker version (`bunx wrangler rollback`).
 
 ## Migrations
 
@@ -292,6 +319,8 @@ This makes that user owner, and only works while the project has no members, so 
 | `0005_admin_plugin.sql` | Admin plugin fields: `user.role`, `banned`, `banReason`, `banExpires`, `session.impersonatedBy` (generated). |
 | `0006_platform_admin.sql` | Who accepted each invitation and when, and the `admin_audit` table. |
 | `0011_mcp_oauth.sql` | OAuth for `/mcp` (generated): `jwks` (signing keys, private keys encrypted with `BETTER_AUTH_SECRET`), `oauthClient`, `oauthResource`, `oauthClientResource`, `oauthAccessToken`, `oauthRefreshToken`, `oauthConsent`, `oauthClientAssertion`. |
+
+| `0012_workspaces.sql` | Workspaces: `projects`, `project_members`, the `project_access` view, `invitation.project_id`, `session.activeProjectId`, and the move of every existing project (see above). Hand-written. |
 
 The better-auth migrations are generated, not hand-written. `scripts/auth-schema.ts` applies the existing migrations to an in-memory database first, so after changing better-auth plugins or options the CLI writes only what is missing:
 
@@ -335,9 +364,9 @@ better-auth's `mcp()` plugin (`@better-auth/mcp`) makes the Worker the authoriza
 | `/api/auth/oauth2/authorize`, `/api/auth/oauth2/token` | Authorization and token endpoints. |
 | `/api/auth/jwks` | Public keys for the access tokens. |
 
-The browser leg: `/oauth2/authorize` sends a signed-out user to `/sign-in`, whose form forwards the signed query (`oauth_query`) so better-auth resumes the authorization after sign-in or sign-up. Then `/oauth/project` lists the user's projects (better-auth organizations); picking one sets it as the session's active organization and continues. With exactly one project that is already active the picker is skipped; a user with no project is told to create one under `/projects`. `/oauth/consent` shows the name and website the client gives about itself, the host of its `client_id` and of the redirect URI, the chosen project and the requested scopes, with Approve and Deny. Consent is stored per project (`postLogin.consentReferenceId` is the organization id), so approving a client for one project does not approve it for another.
+The browser leg: `/oauth2/authorize` sends a signed-out user to `/sign-in`, whose form forwards the signed query (`oauth_query`) so better-auth resumes the authorization after sign-in or sign-up. Then `/oauth/project` lists the projects the user can open; picking one stores it on the session (`POST /api/oauth/project`, `session.activeProjectId`) and continues. With exactly one project that is already active the picker is skipped; a user with no project is told to create one under `/projects`. `/oauth/consent` shows the name and website the client gives about itself, the host of its `client_id` and of the redirect URI, the chosen project and the requested scopes, with Approve and Deny. Consent is stored per project (`postLogin.consentReferenceId` is the project id), so approving a client for one project does not approve it for another.
 
-Scopes: `sieve` (required by `/mcp`; it names what the tools can do on the consent page), `offline_access` (refresh tokens), and `openid` and `profile` for clients that always ask for them. Access tokens are JWTs (EdDSA, 1 hour) with `aud` = the `/mcp` resource and the chosen organization id in the `sieve_project` claim (`customAccessTokenClaims`). `/mcp` verifies the token locally (`requireMcpAuth`: signature, issuer, audience, expiry, DPoP when bound), then looks the project up in one query that also requires the user to still be a member and not banned, as for API keys. Removal or a ban returns a JSON-RPC 403 on the next request. Refresh tokens keep the project.
+Scopes: `sieve` (required by `/mcp`; it names what the tools can do on the consent page), `offline_access` (refresh tokens), and `openid` and `profile` for clients that always ask for them. Access tokens are JWTs (EdDSA, 1 hour) with `aud` = the `/mcp` resource and the chosen project id in the `sieve_project` claim (`customAccessTokenClaims`). `/mcp` verifies the token locally (`requireMcpAuth`: signature, issuer, audience, expiry, DPoP when bound), then looks the project up in one query that also requires the user to still have access and not be banned, as for API keys. Removal or a ban returns a JSON-RPC 403 on the next request. Refresh tokens keep the project.
 
 Client ID Metadata Documents are fetched through `fetchClientMetadataResource` in `src/worker/lib/fetch.ts`: HTTPS only, GET and HEAD only, every IP literal and DNS-over-HTTPS answer checked as for `sieve_index`, redirects returned unfollowed (the plugin rejects them), 5 seconds and 64 KiB at most (the plugin also caps documents at 5 KB). The plugin asks for a transport that pins the checked address; Workers `fetch` cannot, see "Limits and open ends".
 
@@ -413,17 +442,26 @@ Gemini CLI (`.gemini/settings.json`):
 
 ## Console
 
-The console at `/` covers sign-in and sign-up, invite links (`/invite/<id>`), a project switcher, creating projects, and per project: memories with search, shared sources and their chunks, members, invitations and API keys. Super admins also get a "Platform admin" link to `/admin`. Removing a member, revoking a key or an invitation, leaving a project, banning a user and deleting a project ask for confirmation inline first.
+The console at `/` covers sign-in and sign-up, invite links (`/invite/<id>`), a project switcher grouped by workspace, creating projects and workspaces, per workspace its projects, members and invitations, and per project: memories with search, shared sources and their chunks, members, invitations and API keys. Super admins also get a "Platform admin" link to `/admin`. Removing a member, revoking a key or an invitation, leaving a project, banning a user and deleting a project ask for confirmation inline first.
 
-Its JSON endpoints, besides better-auth's own (`/api/auth/*`, including the organization routes for creating projects, members and creating or revoking invitations):
+Its JSON endpoints, besides better-auth's own (`/api/auth/*`, including the organization routes for workspace members, renaming, leaving and deleting):
 
 | Route | Who | Returns |
 |---|---|---|
 | `GET /api/signup-policy` | anyone | `open` or `invite-only`. |
-| `GET /api/projects` | signed in | The user (with a `superadmin` flag) and the projects they belong to, with their role. |
-| `GET /api/invitations/:id` | signed in | The project, role, invited email label and inviter behind a link, and whether it can still be used. |
-| `POST /api/invitations/:id/accept` | signed in | Joins the project once: 409 if already a member, 410 if used, revoked or expired. |
-| `GET /api/projects/:project/invitations` | owner, admin | Pending links and who joined through each accepted one. |
+| `GET /api/projects` | signed in | The user (with a `superadmin` flag) the projects they can open with their effective role, and the workspaces they are in. |
+| `POST /api/projects` | signed in | Creates a project (`name`, `slug`, optional `workspace_id`); 409 if the slug is taken. |
+| `POST /api/workspaces` | signed in | Creates a workspace (`name`). |
+| `GET`, `POST /api/workspaces/:id/invitations` | workspace owner, admin | Lists links to the workspace, or creates one (`email`, `role`). |
+| `POST /api/oauth/project` | signed in | Picks the project for an MCP sign-in. |
+| `GET /api/invitations/:id` | signed in | The workspace, the project if the link is for one, role, invited email label and inviter behind a link, and whether it can still be used. |
+| `POST /api/invitations/:id/accept` | signed in | Joins the project or workspace once: 409 if already a member, 410 if used, revoked or expired. |
+| `DELETE /api/invitations/:id` | owner, admin | Revokes a pending link. |
+| `GET`, `POST /api/projects/:project/invitations` | owner, admin | Pending links and who joined through each accepted one, or a new link to this project. |
+| `GET /api/projects/:project/members` | member | Everyone who can open the project, and whether through the project or the workspace. |
+| `PATCH`, `DELETE /api/projects/:project/members/:user` | owner, admin (or yourself, to leave) | Changes the role of, or removes, someone invited to the project. |
+| `POST /api/projects/:project/move` | workspace owner, admin | Moves the project to another workspace the caller is in. |
+| `DELETE /api/projects/:project` | owner | Deletes the project; the body's `confirm` must equal its project id. |
 | `GET /api/projects/:project/stats` | member | Counts of memories, sources, chunks and events. |
 | `GET /api/projects/:project/memories?q=&limit=` | member | Recent memories or matches for `q`, with the author's name. |
 | `GET /api/projects/:project/sources` | member | The 200 newest shared sources, with who shared them. |
@@ -452,7 +490,9 @@ Design status: there is no `DESIGN.md`, so the console is a **draft without dire
 | `test/shared.test.ts` | Shared tables filled and deduped by push, the D1 query budget for a full push, the 0002 backfill. |
 | `test/fetch.test.ts` | SSRF guard: private IP literals, hostnames resolving to private IPs (stubbed DNS), schemes, redirect hops; the CIMD transport's refusals (http, other methods, private addresses, redirects, size). |
 | `test/admin.test.ts` | Super admin: CLI grant, list and revoke; 404 for everyone else on every admin route; no self-promotion over HTTP and no impersonation; no project content for super admins outside their own projects; ban signs out, refuses sign-in and stops keys, unban restores them; sessions revoked; audit entries; typed-id project deletion; no admin response contains memory or chunk text, payloads, key labels, plaintext keys or hashes. |
-| `test/teams.test.ts` | Sign-up policy (open by default, invite-only with `ALLOW_SIGNUP="false"`), password storage, rate limiting, invitations (another email holding the link joins, label shown, reused, expired, revoked, unknown, already a member, closed better-auth routes), the role matrix for every console route and membership action, origin checks, project deletion, keys (plaintext once, hash only, revocation, removal, leaving), attribution, legacy migration, claim and legacy keys, schema parity with better-auth. |
+| `test/workspaces.test.ts` | Who can open what (workspace owner, admin, member, project guest, outsider), the higher role winning, losing access through the workspace or the project, workspace invitations, moving projects, refusing to delete a workspace with projects, `sieve link` with and without a workspace. |
+| `test/workspaces-migration.test.ts` | Migration 0012 on seeded data: ids, slugs and access unchanged, `keys claim`, and that access lookups use indexes. |
+| `test/teams.test.ts` | Sign-up policy (open by default, invite-only with `ALLOW_SIGNUP="false"`), password storage, rate limiting, invitations (another email holding the link joins, label shown, reused, expired, revoked, unknown, already a member, closed better-auth routes), the role matrix for every console route and membership action, origin checks, project deletion, keys (plaintext once, hash only, revocation, removal, leaving), attribution, legacy migration and legacy keys, schema parity with better-auth. |
 
 ## Limits and open ends
 

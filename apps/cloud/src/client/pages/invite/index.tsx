@@ -10,7 +10,8 @@ import { type ApiError, type Load, request } from "@/lib/api";
 import { navigate } from "@/lib/router";
 import { PROJECT_KEY, useSession } from "@/lib/session";
 
-type InvitationView = { organizationName: string; organizationSlug: string; role: string; email: string; inviterEmail: string; usable: boolean };
+/** `project_name` is null when the link opens the whole workspace. */
+type InvitationView = { workspace_name: string; project_name: string | null; role: string; email: string; inviter_email: string; usable: boolean };
 
 /** /invite/:id: sign in or sign up from the link, then join. The link is the credential, the email only a label. */
 export default function InvitePage({ id }: { id: string }) {
@@ -18,7 +19,7 @@ export default function InvitePage({ id }: { id: string }) {
   const me = state.status === "ok" ? state.data?.user : undefined;
   if (!me) {
     return (
-      <AuthLayout title="Project invitation" description="Sign in, or create an account, to use this invite link.">
+      <AuthLayout title="Invitation" description="Sign in, or create an account, to use this invite link.">
         <AuthForm mode="up" invitationId={id} onSignedIn={reload} />
       </AuthLayout>
     );
@@ -38,7 +39,8 @@ function Invitation({ id, email, signOut }: { id: string; email: string; signOut
   const accept = async () => {
     setError(null);
     try {
-      const joined = await request<{ slug: string }>(`/api/invitations/${encodeURIComponent(id)}/accept`, { method: "POST", body: {} });
+      const joined = await request<{ slug: string | null; workspace_id: string }>(`/api/invitations/${encodeURIComponent(id)}/accept`, { method: "POST", body: {} });
+      if (!joined.slug) return navigate(`/workspaces/${encodeURIComponent(joined.workspace_id)}`, { replace: true });
       sessionStorage.setItem(PROJECT_KEY, joined.slug);
       navigate(`/projects/${encodeURIComponent(joined.slug)}/overview`, { replace: true });
     } catch (e) {
@@ -47,7 +49,7 @@ function Invitation({ id, email, signOut }: { id: string; email: string; signOut
   };
   return (
     <Page narrow>
-      <h1>Project invitation</h1>
+      <h1>Invitation</h1>
       {invite.status === "loading" && <Loading what="the invitation" />}
       {(invite.status === "error" || (invite.status === "ok" && !invite.data.usable)) && (
         <Alert variant="destructive">
@@ -61,14 +63,20 @@ function Invitation({ id, email, signOut }: { id: string; email: string; signOut
       {invite.status === "ok" && invite.data.usable && (
         <>
           <p className="wrap-anywhere">
-            {invite.data.inviterEmail} invited <strong>{invite.data.email}</strong> to <strong>{invite.data.organizationName}</strong> as{" "}
-            {invite.data.role}. You will join as <strong>{email}</strong>; the project's admins see both addresses.
+            {invite.data.inviter_email} invited <strong>{invite.data.email}</strong> to the {invite.data.project_name ? "project" : "workspace"}{" "}
+            <strong>{invite.data.project_name ?? invite.data.workspace_name}</strong> as {invite.data.role}.{" "}
+            {invite.data.project_name
+              ? `You get this project only, not the rest of the workspace ${invite.data.workspace_name}.`
+              : "You get every project in it, including ones added later."}
+          </p>
+          <p className="mt-2 wrap-anywhere">
+            You will join as <strong>{email}</strong>; the admins there see both addresses.
           </p>
           <FieldError id="accept-error" className="mt-2">
             {error}
           </FieldError>
           <Button className="mt-3" onClick={accept}>
-            Join {invite.data.organizationName}
+            Join {invite.data.project_name ?? invite.data.workspace_name}
           </Button>
         </>
       )}

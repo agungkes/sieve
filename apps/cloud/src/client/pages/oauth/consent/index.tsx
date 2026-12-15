@@ -39,11 +39,11 @@ export default function OAuthConsentPage() {
     setState({ status: "loading" });
     Promise.all([
       request<Client>(`/api/auth/oauth2/public-client?client_id=${encodeURIComponent(clientId)}`),
-      request<{ session: { activeOrganizationId?: string | null } } | null>("/api/auth/get-session"),
+      request<{ session: { activeProjectId?: string | null } } | null>("/api/auth/get-session"),
       request<{ projects: Project[] }>("/api/projects"),
     ]).then(
       ([client, session, { projects }]) => {
-        const project = projects.find((p) => p.id === session?.session.activeOrganizationId) ?? null;
+        const project = projects.find((p) => p.id === session?.session.activeProjectId) ?? null;
         if (live) setState({ status: "ok", data: { client, project } });
       },
       (e: ApiError) => {

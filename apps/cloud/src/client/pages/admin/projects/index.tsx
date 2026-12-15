@@ -13,6 +13,7 @@ export type AdminProject = {
   name: string;
   slug: string;
   created_at: string;
+  workspace_name: string | null;
   owners: Array<{ name: string; email: string }>;
   members: number;
   memories: number;
@@ -38,6 +39,7 @@ export default function AdminProjectsPage() {
             {p.name} <code>{p.slug}</code>
           </p>
           <p className="text-muted-foreground wrap-anywhere">
+            {p.workspace_name && `In ${p.workspace_name} · `}
             {p.owners.length ? `Owned by ${p.owners.map((o) => o.email).join(", ")}` : "No owner (legacy project, not claimed)"} ·{" "}
             {plural(p.members, "member")} · created {day(p.created_at)}
           </p>

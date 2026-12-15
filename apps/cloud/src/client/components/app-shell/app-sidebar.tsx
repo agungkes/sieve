@@ -1,4 +1,5 @@
 import {
+  Building2Icon,
   ChartColumnIcon,
   CloudUploadIcon,
   FolderKanbanIcon,
@@ -18,16 +19,18 @@ import { NavUser } from "@/components/app-shell/nav-user";
 import { ProjectSwitcher } from "@/components/app-shell/project-switcher";
 import { ThemeMenu } from "@/components/app-shell/theme-menu";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarRail } from "@/components/ui/sidebar";
-import type { Project, User } from "@/lib/api";
+import type { Project, User, Workspace } from "@/lib/api";
 import { isAdmin } from "@/lib/format";
 import { usePath } from "@/lib/router";
 
 // Icons stay visible when the sidebar collapses to its icon rail, so each one names its page's content.
-export function AppSidebar({ user, projects, current }: { user: User; projects: Project[]; current?: Project }) {
+export function AppSidebar({ user, projects, workspaces, current }: { user: User; projects: Project[]; workspaces: Workspace[]; current?: Project }) {
   const path = usePath();
   const isAt = (...hrefs: string[]) => hrefs.some((href) => path === href || path.startsWith(`${href}/`));
   const item = (href: string, title: string, icon: NavItem["icon"], also: string[] = []): NavItem => ({ href, title, icon, active: isAt(href, ...also) });
   const base = current && `/projects/${encodeURIComponent(current.slug)}`;
+  // A project guest is not in its workspace, so there is no workspace page to open.
+  const workspace = workspaces.find((w) => w.id === current?.workspace_id);
   const profile = item("/profile", "Profile", UserRoundIcon);
   return (
     <Sidebar collapsible="icon">
@@ -56,6 +59,7 @@ export function AppSidebar({ user, projects, current }: { user: User; projects: 
                   item(`${base}/sessions`, "Sessions", MessagesSquareIcon),
                   item(`${base}/activity`, "Activity", CloudUploadIcon),
                   item(`${base}/settings`, "Settings", SettingsIcon),
+                  ...(workspace ? [item(`/workspaces/${encodeURIComponent(workspace.id)}`, "Workspace", Building2Icon)] : []),
                 ]
               : [profile]
           }

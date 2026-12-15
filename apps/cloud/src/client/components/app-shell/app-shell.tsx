@@ -14,16 +14,16 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { type Project, type User, useApi } from "@/lib/api";
+import { type Console, useApi } from "@/lib/api";
 import { usePath } from "@/lib/router";
 import { PROJECT_KEY, useSession } from "@/lib/session";
 
 export type Crumb = { label: string; href: string };
 
-type Shell = { user: User; projects: Project[]; reloading: boolean; refreshProjects: () => void };
+type Shell = Console & { reloading: boolean; refreshProjects: () => void };
 const ShellContext = createContext<Shell | null>(null);
 
-/** The signed-in user and their projects, for pages inside the AppShell. */
+/** The signed-in user with their projects and workspaces, for pages inside the AppShell. */
 export function useShell(): Shell {
   const shell = useContext(ShellContext);
   if (!shell) throw new Error("useShell outside AppShell");
@@ -39,15 +39,15 @@ export function AppShell({ layout, slug, trail, children }: { layout: "shell" | 
   const path = usePath();
   // Refetched on every navigation so the switcher never lists a project that was just created, left or deleted;
   // the previous list stays on screen while it reloads.
-  const [state, retry] = useApi<{ user: User; projects: Project[] }>("/api/projects", signedOut, path);
-  const last = useRef<{ user: User; projects: Project[] } | null>(null);
+  const [state, retry] = useApi<Console>("/api/projects", signedOut, path);
+  const last = useRef<Console | null>(null);
   if (state.status === "ok") last.current = state.data;
   const data = last.current;
   if (!data) {
     return <Page>{state.status === "error" ? <Failure error={state.error} onRetry={retry} /> : <Loading what="your projects" />}</Page>;
   }
 
-  const { user, projects } = data;
+  const { user, projects, workspaces } = data;
   // Outside a project (project list, platform admin) the sidebar keeps showing the project used last in this tab.
   const current = projects.find((p) => p.slug === (slug ?? sessionStorage.getItem(PROJECT_KEY)));
   const root: Crumb[] =
@@ -59,7 +59,7 @@ export function AppShell({ layout, slug, trail, children }: { layout: "shell" | 
   const crumbs = [...root, ...trail];
 
   return (
-    <ShellContext.Provider value={{ user, projects, reloading: state.status === "loading", refreshProjects: retry }}>
+    <ShellContext.Provider value={{ user, projects, workspaces, reloading: state.status === "loading", refreshProjects: retry }}>
       <TooltipProvider>
         <SidebarProvider defaultOpen={!document.cookie.includes("sidebar_state=false")}>
           <a
@@ -68,7 +68,7 @@ export function AppShell({ layout, slug, trail, children }: { layout: "shell" | 
           >
             Skip to content
           </a>
-          <AppSidebar user={user} projects={projects} current={current} />
+          <AppSidebar user={user} projects={projects} workspaces={workspaces} current={current} />
           <SidebarInset>
             <header className="flex min-h-14 shrink-0 items-center gap-2 border-b px-2 py-1.5 sm:px-4">
               <SidebarTrigger />

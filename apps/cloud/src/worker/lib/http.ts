@@ -4,15 +4,15 @@ import { HTTPException } from "hono/http-exception";
 import * as z from "zod/mini";
 import type { AccountPrincipal, Principal } from "@worker/auth/api-key";
 import { createAuth, trustedOrigins } from "@worker/auth/better-auth";
+import type { Project, Workspace } from "@worker/db/workspaces";
 import type { Env } from "@worker/env";
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 
-export type Project = { id: string; slug: string; name: string; role: string };
 export type SessionUser = { id: string; name: string; email: string; role: string | null };
 export type AppEnv = {
   Bindings: Env;
-  Variables: { who: Principal; account: AccountPrincipal; user: SessionUser; project: Project };
+  Variables: { who: Principal; account: AccountPrincipal; user: SessionUser; project: Project; workspace: Workspace };
 };
 
 export const fail = (status: 400 | 401 | 403 | 404 | 405 | 409 | 410 | 413, message: string) => new HTTPException(status, { message });

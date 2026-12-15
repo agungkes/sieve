@@ -27,8 +27,8 @@ export const mcpHostGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 /**
- * The project an OAuth access token was issued for, re-checked on every request: the user must still be a member
- * and not banned, as API keys are in authenticate().
+ * The project an OAuth access token was issued for, re-checked on every request: the user must still have
+ * access to it and not be banned, as API keys are in authenticate().
  */
 async function oauthPrincipal(db: Db, claims: Record<string, unknown>): Promise<Principal | null> {
   const { sub, azp } = claims;
@@ -36,10 +36,10 @@ async function oauthPrincipal(db: Db, claims: Record<string, unknown>): Promise<
   if (typeof sub !== "string" || typeof projectId !== "string") return null;
   const row = await db
     .prepare(
-      `SELECT o.slug FROM organization o
-       JOIN member m ON m.organizationId = o.id AND m.userId = ?
-       JOIN "user" u ON u.id = m.userId
-       WHERE o.id = ? AND coalesce(u.banned, 0) = 0`,
+      `SELECT p.slug FROM project_access a
+       JOIN projects p ON p.id = a.project_id
+       JOIN "user" u ON u.id = a.user_id
+       WHERE a.user_id = ? AND a.project_id = ? AND coalesce(u.banned, 0) = 0`,
     )
     .bind(sub, projectId)
     .first<{ slug: string }>();
@@ -60,7 +60,7 @@ mcpRoutes.post("/mcp", mcpHostGuard, async (c) => {
     async (req, claims) => {
       const who = await oauthPrincipal(c.env.DB, claims);
       if (!who) {
-        const message = "This sign-in no longer has access to its project (removed from the project, or the account is banned).";
+        const message = "This sign-in no longer has access to its project (removed from the project or its workspace, or the account is banned).";
         return Response.json({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }, { status: 403 });
       }
       return handleMcp(req, c.env.DB, who);

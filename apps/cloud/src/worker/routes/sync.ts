@@ -15,7 +15,7 @@ import { type AppEnv, fail, parse, readJson } from "@worker/lib/http";
 
 const MAX_PULL_RESPONSE_BYTES = 8 * 1024 * 1024;
 
-/** Clients send the slug (SIEVE_PROJECT_ID); the organization id is accepted too so a slug rename never strands data. */
+/** Clients send the slug (SIEVE_PROJECT_ID); the internal project id is accepted too so a slug rename never strands data. */
 function assertProject(requested: string | null | undefined, who: Principal): void {
   if (requested && requested !== who.projectSlug && requested !== who.projectId) throw fail(403, `this API key is not valid for project "${requested}"`);
 }

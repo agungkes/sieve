@@ -5,7 +5,7 @@ import { Failure, Loading } from "@/components/status";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
-import { auth, type Project, useApi, type User } from "@/lib/api";
+import { auth, type Console, type Project, request, useApi } from "@/lib/api";
 import { type OAuthStep, signedOAuthQuery } from "@/lib/oauth";
 import { useSession } from "@/lib/session";
 
@@ -13,7 +13,7 @@ import { useSession } from "@/lib/session";
 export default function OAuthProjectPage() {
   const { signedOut, signOut } = useSession();
   const oauthQuery = signedOAuthQuery();
-  const [state, retry] = useApi<{ user: User; projects: Project[] }>("/api/projects", signedOut);
+  const [state, retry] = useApi<Console>("/api/projects", signedOut);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -22,7 +22,7 @@ export default function OAuthProjectPage() {
     setError(null);
     setBusy(project.id);
     try {
-      await auth("/organization/set-active", { organizationId: project.id });
+      await request("/api/oauth/project", { method: "POST", body: { project_id: project.id } });
       const next: OAuthStep = await auth("/oauth2/continue", { postLogin: true, oauth_query: oauthQuery });
       if (!next.url) throw new Error("The server did not say where to continue. Start the sign-in again from your MCP client.");
       location.assign(next.url);
@@ -70,7 +70,7 @@ export default function OAuthProjectPage() {
                   <span className="wrap-anywhere">
                     {project.name} <span className="font-mono text-sm text-muted-foreground">{project.slug}</span>
                   </span>
-                  <span className="text-sm text-muted-foreground">{busy === project.id ? "Opening..." : project.role}</span>
+                  <span className="text-sm text-muted-foreground">{busy === project.id ? "Opening..." : project.workspace_name}</span>
                 </Button>
               </li>
             ))}

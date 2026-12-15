@@ -3,13 +3,12 @@ import { Database } from "bun:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SyncEvent } from "@agungkes/sieve-core";
-import { claimSql } from "@scripts/keys";
 import { sha256Hex } from "@worker/auth/api-key";
 import { getMigrations } from "better-auth/db/migration";
 import { createAuth, INVITATION_HEADER } from "@worker/auth/better-auth";
 import app from "@worker/index";
 import { createTestEnv, type TestEnv } from "./d1";
-import { call, createProject, mintKey, signUp, user } from "./helpers";
+import { accept, call, createProject, invite, mintKey, revoke, signUp, user } from "./helpers";
 
 const MIGRATIONS = join(import.meta.dir, "../migrations");
 
@@ -32,18 +31,13 @@ const memoryEvent = (key: string, content: string, at = Date.now()): SyncEvent =
   created_at: at,
 });
 
-async function invite(env: TestEnv, cookie: string, orgId: string, email: string, role = "member") {
-  return call(env, cookie, "POST", "/api/auth/organization/invite-member", { email, role, organizationId: orgId });
-}
-const accept = (env: TestEnv, cookie: string, invitationId: string) => call(env, cookie, "POST", `/api/invitations/${invitationId}/accept`);
-
 /** owner, admin and member in project "team", plus an outsider with a project of their own. */
 async function team() {
   const env = createTestEnv();
   const owner = await user(env, "owner@team.dev");
   const org = await createProject(env, owner, "team");
   const join = async (email: string, role: string) => {
-    const inv = await invite(env, owner, org.id, email, role);
+    const inv = await invite(env, owner, "team", email, role);
     const cookie = await user(env, email);
     expect((await accept(env, cookie, inv.body.id)).status).toBe(200);
     return cookie;
@@ -52,9 +46,8 @@ async function team() {
   const member = await join("member@team.dev", "member");
   const outsider = await user(env, "outsider@else.dev");
   await createProject(env, outsider, "elsewhere");
-  const memberId = async (email: string) =>
-    (env.sqlite.query('SELECT m.id FROM member m JOIN "user" u ON u.id = m.userId WHERE u.email = ?').get(email) as { id: string }).id;
-  return { env, org, owner, admin, member, outsider, memberId };
+  const userId = (email: string) => (env.sqlite.query('SELECT id FROM "user" WHERE email = ?').get(email) as { id: string }).id;
+  return { env, org, owner, admin, member, outsider, userId };
 }
 
 test("migrations hold every table and column better-auth needs (runtime schema validation is off)", async () => {
@@ -77,8 +70,8 @@ describe("sign-up policy", () => {
     expect((await signUp(closed, "x@x.dev", "x", { [INVITATION_HEADER]: "not-a-real-invite" })).status).toBe(403);
     // The first owner signs up through the same database with sign-up open, as an operator would before closing it.
     const owner = await user({ ...closed, ALLOW_SIGNUP: "true" }, "owner@x.dev");
-    const org = await createProject(closed, owner, "proj");
-    const inv = await invite(closed, owner, org.id, "invited@x.dev");
+    await createProject(closed, owner, "proj");
+    const inv = await invite(closed, owner, "proj", "invited@x.dev");
     expect((await signUp(closed, "someone-else@x.dev", "s", { [INVITATION_HEADER]: inv.body.id })).status).toBe(200);
   });
 
@@ -124,24 +117,24 @@ describe("invitations", () => {
   test("the link is the credential: any signed-in holder joins once, the invited email is a label", async () => {
     const env = createTestEnv();
     const owner = await user(env, "owner@x.dev");
-    const org = await createProject(env, owner, "proj");
-    const inv = await invite(env, owner, org.id, "bo@x.dev", "admin");
+    await createProject(env, owner, "proj");
+    const inv = await invite(env, owner, "proj", "bo@x.dev", "admin");
     expect(inv.body.id).toMatch(/^[A-Za-z0-9]{32}$/);
 
     const eve = await user(env, "eve@x.dev");
     expect((await call(env, eve, "GET", `/api/invitations/${inv.body.id}`)).body).toMatchObject({
       email: "bo@x.dev",
       role: "admin",
-      organizationSlug: "proj",
-      inviterEmail: "owner@x.dev",
+      project_name: "proj",
+      workspace_name: "owner's workspace",
+      inviter_email: "owner@x.dev",
       usable: true,
     });
     expect(await accept(env, eve, inv.body.id)).toMatchObject({ status: 200, body: { slug: "proj", role: "admin" } });
     expect((await call(env, eve, "GET", "/api/projects")).body.projects.map((p: any) => [p.slug, p.role])).toEqual([["proj", "admin"]]);
 
     const joined = (await call(env, owner, "GET", "/api/projects/proj/invitations")).body.joined;
-    expect(joined).toMatchObject([{ email: "bo@x.dev", role: "admin", joined_email: "eve@x.dev", status: "accepted" }]);
-    expect(joined[0].member_id).toBeString();
+    expect(joined).toMatchObject([{ email: "bo@x.dev", role: "admin", joined_email: "eve@x.dev", status: "accepted", active: true }]);
 
     const bo = await user(env, "bo@x.dev");
     expect(await accept(env, bo, inv.body.id)).toMatchObject({ status: 410, body: { error: "this invite link was already used or has been revoked" } });
@@ -155,28 +148,30 @@ describe("invitations", () => {
     const org = await createProject(env, owner, "proj");
     const stranger = await user(env, "stranger@x.dev");
 
-    const expired = await invite(env, owner, org.id, "a@x.dev");
+    const expired = await invite(env, owner, "proj", "a@x.dev");
     env.sqlite.run("UPDATE invitation SET expiresAt = ? WHERE id = ?", ["2020-01-01T00:00:00.000Z", expired.body.id]);
     expect(await accept(env, stranger, expired.body.id)).toMatchObject({ status: 410, body: { error: "this invite link has expired" } });
     expect((await call(env, stranger, "GET", `/api/invitations/${expired.body.id}`)).body.usable).toBe(false);
 
-    const revoked = await invite(env, owner, org.id, "b@x.dev");
-    expect((await call(env, owner, "POST", "/api/auth/organization/cancel-invitation", { invitationId: revoked.body.id })).status).toBe(200);
+    const revoked = await invite(env, owner, "proj", "b@x.dev");
+    expect((await revoke(env, owner, revoked.body.id)).status).toBe(200);
     expect((await accept(env, stranger, revoked.body.id)).status).toBe(410);
     expect((await accept(env, stranger, "unknown-invitation-id")).status).toBe(404);
 
-    const own = await invite(env, owner, org.id, "c@x.dev");
+    const own = await invite(env, owner, "proj", "c@x.dev");
     expect((await accept(env, owner, own.body.id)).status).toBe(409);
     expect((await call(env, stranger, "GET", "/api/projects")).body.projects).toEqual([]);
     expect((await call(env, null, "POST", `/api/invitations/${own.body.id}/accept`)).status).toBe(401);
 
     for (const [method, path] of [
+      ["POST", "/api/auth/organization/invite-member"],
+      ["POST", "/api/auth/organization/cancel-invitation"],
       ["POST", "/api/auth/organization/accept-invitation"],
       ["POST", "/api/auth/organization/reject-invitation"],
       ["GET", `/api/auth/organization/get-invitation?id=${own.body.id}`],
-      ["GET", `/api/auth/organization/list-invitations?organizationId=${org.id}`],
+      ["GET", `/api/auth/organization/list-invitations?organizationId=${org.workspace_id}`],
       ["GET", "/api/auth/organization/list-user-invitations"],
-      ["GET", `/api/auth/organization/get-full-organization?organizationId=${org.id}`],
+      ["GET", `/api/auth/organization/get-full-organization?organizationId=${org.workspace_id}`],
     ] as const) {
       expect([path, (await call(env, owner, method, path, method === "POST" ? { invitationId: own.body.id } : undefined)).status]).toEqual([path, 404]);
     }
@@ -217,38 +212,37 @@ describe("role matrix", () => {
   });
 
   test("members, invitations and project settings follow owner > admin > member", async () => {
-    const { env, org, owner, admin, member, memberId } = await team();
-    const inviteAs = async (c: string, email: string, role = "member") => (await invite(env, c, org.id, email, role)).status;
-    expect(await inviteAs(owner, "o1@x.dev")).toBe(200);
-    expect(await inviteAs(admin, "a1@x.dev")).toBe(200);
+    const { env, owner, admin, member, userId } = await team();
+    const inviteAs = async (c: string, email: string, role = "member") => (await invite(env, c, "team", email, role)).status;
+    expect(await inviteAs(owner, "o1@x.dev")).toBe(201);
+    expect(await inviteAs(admin, "a1@x.dev")).toBe(201);
     expect(await inviteAs(member, "m1@x.dev")).toBe(403);
+    expect(await inviteAs(admin, "new-owner@x.dev", "owner")).toBe(403);
+    expect(await inviteAs(owner, "not an email")).toBe(400);
 
     const list = (c: string) => call(env, c, "GET", "/api/projects/team/invitations");
     expect((await list(admin)).status).toBe(200);
     expect((await list(member)).status).toBe(403);
     const pending = (await list(owner)).body.pending;
     expect(pending).toHaveLength(2);
-    const cancel = (c: string, id: string) => call(env, c, "POST", "/api/auth/organization/cancel-invitation", { invitationId: id });
-    expect((await cancel(member, pending[0].id)).status).toBe(403);
-    expect((await cancel(admin, pending[0].id)).status).toBe(200);
+    expect((await revoke(env, member, pending[0].id)).status).toBe(403);
+    expect((await revoke(env, admin, pending[0].id)).status).toBe(200);
+    expect((await list(owner)).body.pending).toHaveLength(1);
 
-    const setRole = (c: string, email: string, role: string) =>
-      memberId(email).then((id) => call(env, c, "POST", "/api/auth/organization/update-member-role", { memberId: id, role, organizationId: org.id }));
+    const setRole = (c: string, email: string, role: string) => call(env, c, "PATCH", `/api/projects/team/members/${userId(email)}`, { role });
     expect((await setRole(member, "admin@team.dev", "member")).status).toBe(403);
+    expect((await setRole(member, "member@team.dev", "admin")).status).toBe(403);
     expect((await setRole(admin, "owner@team.dev", "member")).status).toBe(403);
     expect((await setRole(admin, "member@team.dev", "owner")).status).toBe(403);
     expect((await setRole(admin, "member@team.dev", "admin")).status).toBe(200);
     expect((await setRole(owner, "member@team.dev", "member")).status).toBe(200);
+    expect((await setRole(owner, "outsider@else.dev", "member")).status).toBe(404);
 
-    const remove = (c: string, email: string) =>
-      call(env, c, "POST", "/api/auth/organization/remove-member", { memberIdOrEmail: email, organizationId: org.id });
-    // better-auth answers this denial with 401 rather than 403.
-    expect(await remove(member, "admin@team.dev")).toMatchObject({ status: 401, body: { code: "YOU_ARE_NOT_ALLOWED_TO_DELETE_THIS_MEMBER" } });
-    // Refused with this code even when the project has a second owner, so admins can never remove an owner.
-    expect(await remove(admin, "owner@team.dev")).toMatchObject({ status: 400, body: { code: "YOU_CANNOT_LEAVE_THE_ORGANIZATION_AS_THE_ONLY_OWNER" } });
-    expect(await inviteAs(admin, "new-owner@x.dev", "owner")).toBe(403);
+    const remove = (c: string, email: string) => call(env, c, "DELETE", `/api/projects/team/members/${userId(email)}`);
+    expect((await remove(member, "admin@team.dev")).status).toBe(403);
+    expect((await remove(admin, "owner@team.dev")).status).toBe(403);
 
-    const del = (c: string) => call(env, c, "POST", "/api/auth/organization/delete", { organizationId: org.id });
+    const del = (c: string) => call(env, c, "DELETE", "/api/projects/team", { confirm: "team" });
     expect((await del(admin)).status).toBe(403);
     expect((await del(member)).status).toBe(403);
     expect((await setRole(owner, "admin@team.dev", "owner")).status).toBe(200);
@@ -300,10 +294,11 @@ describe("role matrix", () => {
     const { env, org, owner } = await team();
     const key = await mintKey(env, owner, "team");
     await sync(env, key, "POST", "/v1/sync/push", { events: [memoryEvent("k", "v")] });
-    expect((await call(env, owner, "POST", "/api/auth/organization/delete", { organizationId: org.id })).status).toBe(200);
+    expect((await call(env, owner, "DELETE", "/api/projects/team", { confirm: "tea" })).status).toBe(400);
+    expect((await call(env, owner, "DELETE", "/api/projects/team", { confirm: "team" })).status).toBe(200);
     expect((await pull(env, key)).status).toBe(401);
     await sync(env, key, "POST", "/v1/sync/report", { machine_id: "m", usage: [{ day: "2026-12-01", output_raw: 1, output_sent: 1, sdk_read: 0, sdk_printed: 0, calls: 1 }] });
-    for (const table of ["api_keys", "events", "memories", "usage_daily"]) {
+    for (const table of ["api_keys", "events", "memories", "usage_daily", "project_members", "invitation"]) {
       expect(env.sqlite.query(`SELECT count(*) AS n FROM ${table} WHERE project_id = ?`).get(org.id)).toEqual({ n: 0 });
     }
   });
@@ -311,7 +306,7 @@ describe("role matrix", () => {
 
 describe("API keys", () => {
   test("plaintext shown once, only the hash stored, revocation and membership take effect at once", async () => {
-    const { env, org, owner, member, admin } = await team();
+    const { env, owner, member, admin, userId } = await team();
     const created = await call(env, member, "POST", "/api/projects/team/keys", { label: "laptop" });
     const key: string = created.body.key;
     expect(key).toStartWith("sk_sieve_");
@@ -323,11 +318,11 @@ describe("API keys", () => {
     expect((await pull(env, key)).status).toBe(200);
     expect(env.sqlite.query("SELECT last_used_at FROM api_keys WHERE id = ?").get(created.body.id)).not.toEqual({ last_used_at: null });
 
-    await call(env, owner, "POST", "/api/auth/organization/remove-member", { memberIdOrEmail: "member@team.dev", organizationId: org.id });
+    await call(env, owner, "DELETE", `/api/projects/team/members/${userId("member@team.dev")}`);
     expect((await pull(env, key)).status).toBe(401);
 
     const adminKey = await mintKey(env, admin, "team");
-    expect((await call(env, admin, "POST", "/api/auth/organization/leave", { organizationId: org.id })).status).toBe(200);
+    expect((await call(env, admin, "DELETE", `/api/projects/team/members/${userId("admin@team.dev")}`)).status).toBe(200);
     expect((await pull(env, adminKey)).status).toBe(401);
 
     const ownerKey = await call(env, owner, "POST", "/api/projects/team/keys", { label: "x" });
@@ -335,7 +330,7 @@ describe("API keys", () => {
     expect((await pull(env, ownerKey.body.key)).status).toBe(401);
   });
 
-  test("project_id may be the slug or the organization id; another project's slug is refused", async () => {
+  test("project_id may be the slug or the internal id; another project's slug is refused", async () => {
     const { env, org, owner } = await team();
     const key = await mintKey(env, owner, "team");
     expect((await sync(env, key, "GET", "/v1/sync/pull?project_id=team")).status).toBe(200);
@@ -377,21 +372,16 @@ describe("legacy data (migration 0004)", () => {
     return { db, rest: files.filter((f) => f >= "0004") };
   }
 
-  test("each legacy project id becomes an organization with no members; claim makes a user owner once", async () => {
+  test("each legacy project id becomes a project in no workspace that nobody can open", async () => {
     const { db, rest } = legacyDb();
     db.run("INSERT INTO api_keys (id, key_hash, project_id, label, created_at) VALUES ('key_000000000001', 'h', 'old-proj', '', 1)");
     db.run("INSERT INTO events (id, project_id, entity_type, payload, created_at, received_at) VALUES ('e', 'other', 'memory', '{}', 1, 1)");
     for (const f of rest) db.exec(readFileSync(join(MIGRATIONS, f), "utf8"));
-    expect(db.query("SELECT id, slug, name FROM organization ORDER BY id").all()).toEqual([
-      { id: "old-proj", slug: "old-proj", name: "old-proj" },
-      { id: "other", slug: "other", name: "other" },
+    expect(db.query("SELECT id, slug, name, workspace_id FROM projects ORDER BY id").all()).toEqual([
+      { id: "old-proj", slug: "old-proj", name: "old-proj", workspace_id: null },
+      { id: "other", slug: "other", name: "other", workspace_id: null },
     ]);
-    expect(db.query("SELECT count(*) AS n FROM member").get()).toEqual({ n: 0 });
-
-    db.run(`INSERT INTO "user" (id, name, email, emailVerified, createdAt, updatedAt) VALUES ('u1', 'Ann', 'ann@x.dev', 0, 'x', 'x')`);
-    expect(db.query(claimSql("old-proj", "ANN@x.dev", "member-0001", new Date())).all()).toEqual([{ organizationId: "old-proj", userId: "u1" }]);
-    expect(db.query(claimSql("old-proj", "ann@x.dev", "member-0002", new Date())).all()).toEqual([]);
-    expect(() => claimSql("old-proj", "x'; DROP TABLE member; --@x", "member-0003", new Date())).toThrow();
+    expect(db.query("SELECT count(*) AS n FROM project_access").get()).toEqual({ n: 0 });
   });
 
   test("a legacy key keeps working until an admin revokes it in the console", async () => {

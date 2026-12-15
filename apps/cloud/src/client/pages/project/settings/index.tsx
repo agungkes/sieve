@@ -1,12 +1,17 @@
+import { useShell } from "@/components/app-shell/app-shell";
 import { Confirm } from "@/components/confirm";
 import { CopyField } from "@/components/copy-field";
 import { useProject } from "@/components/project-layout";
-import { auth } from "@/lib/api";
+import { request } from "@/lib/api";
 import { navigate } from "@/lib/router";
 import KeysPage from "@/pages/project/keys";
+import { ProjectWorkspace } from "./workspace";
 
 export default function SettingsPage() {
-  const { project, refreshProjects } = useProject();
+  const { project, me, base, refreshProjects } = useProject();
+  const { workspaces } = useShell();
+  // Access through the workspace ends there, so leaving only this project would change nothing.
+  const guest = !workspaces.some((w) => w.id === project.workspace_id);
   return (
     <>
       <section aria-labelledby="connect-title">
@@ -25,20 +30,23 @@ export default function SettingsPage() {
         </div>
       </section>
       <KeysPage />
-      <section aria-labelledby="leave-title">
-        <h2 id="leave-title">Leave project</h2>
-        <p className="text-muted-foreground">Your API keys for this project stop working at once, and you need a new invite to come back.</p>
-        <Confirm
-          label="Leave project"
-          question={`Leave ${project.name}? Your API keys for it stop working at once.`}
-          confirmLabel="Leave project"
-          onConfirm={async () => {
-            await auth("/organization/leave", { organizationId: project.id });
-            refreshProjects();
-            navigate("/projects");
-          }}
-        />
-      </section>
+      <ProjectWorkspace />
+      {guest && (
+        <section aria-labelledby="leave-title">
+          <h2 id="leave-title">Leave project</h2>
+          <p className="text-muted-foreground">Your API keys for this project stop working at once, and you need a new invite to come back.</p>
+          <Confirm
+            label="Leave project"
+            question={`Leave ${project.name}? Your API keys for it stop working at once.`}
+            confirmLabel="Leave project"
+            onConfirm={async () => {
+              await request(`${base}/members/${encodeURIComponent(me.id)}`, { method: "DELETE" });
+              refreshProjects();
+              navigate("/projects");
+            }}
+          />
+        </section>
+      )}
     </>
   );
 }

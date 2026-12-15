@@ -25,6 +25,7 @@ const SourcePage = lazyPage(() => import("@/pages/project/sources/source"));
 const ProjectsPage = lazyPage(() => import("@/pages/projects"));
 const SignInPage = lazyPage(() => import("@/pages/sign-in"));
 const SignUpPage = lazyPage(() => import("@/pages/sign-up"));
+const WorkspacePage = lazyPage(() => import("@/pages/workspace"));
 
 /**
  * guest: signed-out only (signed-in users go home). any: both. user: needs a session, else /sign-in?next=.
@@ -55,6 +56,8 @@ export const routes: Route[] = [
   { path: "/oauth/consent", page: OAuthConsentPage, access: "user" },
   { path: "/profile", page: ProfilePage, access: "user", layout: "shell", title: "Profile" },
   { path: "/projects", page: ProjectsPage, access: "user", layout: "shell", title: "Projects" },
+  { path: "/workspaces", redirect: () => "/projects" },
+  { path: "/workspaces/:id", page: WorkspacePage, access: "user", layout: "shell", title: "Workspace", parent: "/projects" },
   { path: "/projects/:slug", redirect: ({ slug }) => project(slug!, "overview") },
   { path: "/projects/:slug/overview", page: OverviewPage, access: "user", layout: "project", title: "Overview" },
   { path: "/projects/:slug/analytics", page: AnalyticsPage, access: "user", layout: "project", title: "Analytics" },

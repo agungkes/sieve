@@ -1,4 +1,5 @@
 import { ChevronsUpDownIcon, PlusIcon } from "lucide-react";
+import { Fragment } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,7 +15,7 @@ import type { Project } from "@/lib/api";
 import { navigate } from "@/lib/router";
 import { PROJECT_KEY } from "@/lib/session";
 
-/** The signed-in user's projects; the current one is checked. Picking one opens its overview. */
+/** The signed-in user's projects by workspace; the current one is checked. Picking one opens its overview. */
 export function ProjectSwitcher({ projects, current }: { projects: Project[]; current?: Project }) {
   const { isMobile, setOpenMobile } = useSidebar();
   const go = (to: string) => {
@@ -41,7 +42,7 @@ export function ProjectSwitcher({ projects, current }: { projects: Project[]; cu
               <span className="grid flex-1 text-left leading-tight">
                 <span className="sr-only">Switch project. Current project: </span>
                 <span className="truncate font-semibold">{current?.name ?? (projects.length ? "Choose a project" : "No projects yet")}</span>
-                <span className="truncate text-xs">{current ? `you are ${current.role}` : `${projects.length} ${projects.length === 1 ? "project" : "projects"}`}</span>
+                <span className="truncate text-xs">{current ? `in ${current.workspace_name}` : `${projects.length} ${projects.length === 1 ? "project" : "projects"}`}</span>
               </span>
               <ChevronsUpDownIcon aria-hidden="true" className="ml-auto" />
             </SidebarMenuButton>
@@ -49,12 +50,15 @@ export function ProjectSwitcher({ projects, current }: { projects: Project[]; cu
           <DropdownMenuContent className="w-(--radix-dropdown-menu-trigger-width) min-w-56" align="start" side={isMobile ? "bottom" : "right"} sideOffset={4}>
             {projects.length > 0 && (
               <>
-                <DropdownMenuLabel>Your projects</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={current?.slug ?? ""}>
-                  {projects.map((p) => (
-                    <DropdownMenuRadioItem key={p.id} value={p.slug} onSelect={() => open(p.slug)} className="wrap-anywhere">
-                      {p.name}
-                    </DropdownMenuRadioItem>
+                  {/* The server sorts by workspace, so a label goes wherever the workspace changes. */}
+                  {projects.map((p, i) => (
+                    <Fragment key={p.id}>
+                      {p.workspace_id !== projects[i - 1]?.workspace_id && <DropdownMenuLabel className="wrap-anywhere">{p.workspace_name}</DropdownMenuLabel>}
+                      <DropdownMenuRadioItem value={p.slug} onSelect={() => open(p.slug)} className="wrap-anywhere">
+                        {p.name}
+                      </DropdownMenuRadioItem>
+                    </Fragment>
                   ))}
                 </DropdownMenuRadioGroup>
                 <DropdownMenuSeparator />
