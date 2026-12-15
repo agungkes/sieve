@@ -3,7 +3,7 @@ import { createMiddleware } from "hono/factory";
 import * as z from "zod/mini";
 import { createAuth, isSuperadmin } from "@worker/auth/better-auth";
 import { type AppEnv, currentUser, fail, parse, readJson, sameOrigin } from "@worker/lib/http";
-import { deleteProjectData } from "@worker/db/store";
+import { deleteProject } from "@worker/db/store";
 
 /**
  * Platform super admin: metadata only. Nothing here may return project content (memory or chunk text,
@@ -32,8 +32,8 @@ adminApi.get("/users", async (c) => {
     `SELECT u.id, u.name, u.email, u.createdAt AS created_at, u.role, coalesce(u.banned, 0) AS banned, u.banReason AS ban_reason,
             (SELECT max(updatedAt) FROM session s WHERE s.userId = u.id) AS session_seen,
             (SELECT max(last_used_at) FROM api_keys k WHERE k.user_id = u.id) AS key_seen,
-            (SELECT count(*) FROM member m WHERE m.userId = u.id AND (',' || m.role || ',') LIKE '%,owner,%') AS owned,
-            (SELECT count(*) FROM member m WHERE m.userId = u.id) AS joined
+            (SELECT count(*) FROM project_access a WHERE a.user_id = u.id AND a.role = 'owner') AS owned,
+            (SELECT count(*) FROM project_access a WHERE a.user_id = u.id) AS joined
      FROM "user" u ORDER BY u.createdAt DESC LIMIT 500`,
   ).all<{ role: string | null; banned: number; session_seen: string | null; key_seen: number | null }>();
   return c.json({
@@ -78,10 +78,10 @@ adminApi.post("/users/:id/revoke-sessions", async (c) => {
 
 adminApi.get("/projects", async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT o.id, o.name, o.slug, o.createdAt AS created_at,
-            (SELECT json_group_array(json_object('name', u.name, 'email', u.email)) FROM member m JOIN "user" u ON u.id = m.userId
-              WHERE m.organizationId = o.id AND (',' || m.role || ',') LIKE '%,owner,%') AS owners,
-            (SELECT count(*) FROM member WHERE organizationId = o.id) AS members,
+    `SELECT o.id, o.name, o.slug, o.created_at, (SELECT name FROM organization WHERE id = o.workspace_id) AS workspace_name,
+            (SELECT json_group_array(json_object('name', u.name, 'email', u.email)) FROM project_access a JOIN "user" u ON u.id = a.user_id
+              WHERE a.project_id = o.id AND a.role = 'owner') AS owners,
+            (SELECT count(*) FROM project_access WHERE project_id = o.id) AS members,
             (SELECT count(*) FROM memories WHERE project_id = o.id) AS memories,
             (SELECT count(*) FROM shared_sources WHERE project_id = o.id) AS sources,
             (SELECT count(*) FROM shared_chunks WHERE project_id = o.id) AS chunks,
@@ -89,23 +89,18 @@ adminApi.get("/projects", async (c) => {
             (SELECT count(*) FROM events WHERE project_id = o.id) AS events,
             max(coalesce((SELECT max(received_at) FROM events WHERE project_id = o.id), 0),
                 coalesce((SELECT max(last_used_at) FROM api_keys WHERE project_id = o.id), 0)) AS last_activity
-     FROM organization o ORDER BY o.createdAt DESC LIMIT 500`,
+     FROM projects o ORDER BY o.created_at DESC LIMIT 500`,
   ).all<{ owners: string; last_activity: number }>();
   return c.json({ projects: results.map((p) => ({ ...p, owners: JSON.parse(p.owners), last_activity: p.last_activity || null })) });
 });
 
 adminApi.delete("/projects/:id", async (c) => {
   const { confirm } = parse(z.object({ confirm: z.string() }), await readJson(c));
-  const project = await c.env.DB.prepare("SELECT id, slug FROM organization WHERE id = ?").bind(c.req.param("id")).first<{ id: string; slug: string }>();
+  const project = await c.env.DB.prepare("SELECT id, slug FROM projects WHERE id = ?").bind(c.req.param("id")).first<{ id: string; slug: string }>();
   if (!project) throw fail(404, "project not found");
   if (confirm !== project.slug) throw fail(400, "type the project id exactly to confirm");
-  await deleteProjectData(c.env.DB, project.id);
-  await c.env.DB.batch([
-    c.env.DB.prepare("DELETE FROM invitation WHERE organizationId = ?").bind(project.id),
-    c.env.DB.prepare("DELETE FROM member WHERE organizationId = ?").bind(project.id),
-    c.env.DB.prepare("DELETE FROM organization WHERE id = ?").bind(project.id),
-    audit(c, "project.delete", "project", project.id, project.slug),
-  ]);
+  await deleteProject(c.env.DB, project.id);
+  await audit(c, "project.delete", "project", project.id, project.slug).run();
   return c.json({ deleted: project.id });
 });
 

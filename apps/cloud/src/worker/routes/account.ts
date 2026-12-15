@@ -3,8 +3,19 @@ import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import * as z from "zod/mini";
 import { ACCOUNT_KEY_PREFIX, authenticateAccount, generateKey, mintProjectKey, sha256Hex } from "@worker/auth/api-key";
-import { createAuth } from "@worker/auth/better-auth";
-import { type AppEnv, fail, type Project, parse, readJson, sameOrigin, session } from "@worker/lib/http";
+import type { Db } from "@worker/db/d1";
+import {
+  createProject,
+  ensurePersonalWorkspace,
+  isOwner,
+  personalWorkspaceId,
+  type Project,
+  projectsOf,
+  slugFor,
+  type Workspace,
+  workspacesOf,
+} from "@worker/db/workspaces";
+import { type AppEnv, fail, parse, readJson, sameOrigin, session } from "@worker/lib/http";
 
 const labelSchema = z.string().check(z.minLength(1), z.maxLength(100));
 
@@ -14,14 +25,6 @@ const requireAccountKey = createMiddleware<AppEnv>(async (c, next) => {
   c.set("account", account);
   await next();
 });
-
-const projectsOf = async (db: AppEnv["Bindings"]["DB"], userId: string) =>
-  (
-    await db
-      .prepare(`SELECT o.id, o.slug, o.name, m.role FROM member m JOIN organization o ON o.id = m.organizationId WHERE m.userId = ? ORDER BY o.name`)
-      .bind(userId)
-      .all<Project>()
-  ).results;
 
 /**
  * Account keys: what `sieve login` stores. Created with the short-lived session from the device flow (or from the
@@ -60,60 +63,82 @@ accountRoutes.delete("/api/account-keys/:id", session, sameOrigin, async (c) => 
 accountRoutes.get("/v1/account", requireAccountKey, async (c) => {
   const { userId } = c.get("account");
   const user = await c.env.DB.prepare(`SELECT id, name, email FROM "user" WHERE id = ?`).bind(userId).first();
-  const projects = (await projectsOf(c.env.DB, userId)).map(({ slug, name, role }) => ({ slug, name, role }));
+  const projects = (await projectsOf(c.env.DB, userId)).map(({ slug, name, role, workspace_name }) => ({ slug, name, role, workspace: workspace_name }));
   return c.json({ user, projects });
 });
-
-// Slugs are global in better-auth; a random suffix keeps one person's "api" from blocking another's.
-const slugFor = (name: string) => {
-  const base = name.toLowerCase().replace(/[^a-z0-9_.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || "project";
-  const suffix = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]).join("");
-  return `${base}-${suffix}`;
-};
 
 const linkSchema = z.object({
   repo_id: z.optional(projectIdSchema),
   slug: z.optional(projectIdSchema),
   name: z.optional(labelSchema),
   label: labelSchema,
+  workspace: z.optional(labelSchema),
+  ask_workspace: z.optional(z.boolean()),
 });
+
+/** `--workspace`: "personal", or the id or name of a workspace the user belongs to. */
+async function pickWorkspace(db: Db, userId: string, mine: Workspace[], wanted: string): Promise<string> {
+  if (wanted === "personal") return ensurePersonalWorkspace(db, userId);
+  const byId = mine.find((w) => w.slug === wanted || w.id === wanted);
+  if (byId) return byId.id;
+  const named = mine.filter((w) => w.name.toLowerCase() === wanted.toLowerCase());
+  if (named.length > 1) throw fail(400, `several workspaces are named "${wanted}"; use one of these ids: ${named.map((w) => w.slug).join(", ")}`);
+  if (!named[0]) throw fail(404, `you are not in a workspace "${wanted}"`);
+  return named[0].id;
+}
 
 /**
  * `sieve link`, scoped to the user: with `repo_id`, joins a project of theirs linked from that repo (their own
- * first) or creates a new one they own, so teammates who were invited share it and everyone else gets their own.
- * With `slug`, joins that project if they are a member, or creates it if the slug is free. Returns a new project key.
+ * first) or creates a new one they own, so teammates share it and everyone else gets their own. With `slug`, joins
+ * that project if they can open it, or creates it if the slug is free. Returns a new project key.
+ *
+ * A new project goes to `workspace`. Without one it goes to the personal workspace, so a CLI from before workspaces
+ * never shares a repo with a team by accident; a newer CLI sends `ask_workspace` and gets the choices as a 409.
  */
 accountRoutes.post("/v1/account/projects", requireAccountKey, async (c) => {
   const body = parse(linkSchema, await readJson(c));
   if (!body.repo_id === !body.slug) throw fail(400, "send exactly one of repo_id or slug");
+  const db = c.env.DB;
   const { userId } = c.get("account");
-  const mine = await projectsOf(c.env.DB, userId);
-  let project: Project | undefined;
+  const workspaces = await workspacesOf(db, userId);
+  const workspaceId = body.workspace === undefined ? undefined : await pickWorkspace(db, userId, workspaces, body.workspace);
+  const mine = await projectsOf(db, userId);
+  let project: Project | null | undefined;
   if (body.repo_id) {
-    const { results } = await c.env.DB.prepare("SELECT project_id FROM project_repos WHERE repo_id = ?").bind(body.repo_id).all<{ project_id: string }>();
-    const linked = mine.filter((p) => results.some((r) => r.project_id === p.id));
-    project = linked.find((p) => p.role.split(",").includes("owner")) ?? linked[0];
+    const { results } = await db.prepare("SELECT project_id FROM project_repos WHERE repo_id = ?").bind(body.repo_id).all<{ project_id: string }>();
+    const linked = mine.filter((p) => results.some((r) => r.project_id === p.id) && (!workspaceId || p.workspace_id === workspaceId));
+    project = linked.find((p) => isOwner(p.role)) ?? linked[0];
   } else {
     project = mine.find((p) => p.slug === body.slug);
-    if (!project && (await c.env.DB.prepare("SELECT 1 FROM organization WHERE slug = ?").bind(body.slug).first())) {
+    if (!project && (await db.prepare("SELECT 1 AS yes FROM projects WHERE slug = ?").bind(body.slug).first())) {
       throw fail(403, `project "${body.slug}" belongs to someone else; ask one of its owners for an invite link`);
+    }
+    if (project && workspaceId && project.workspace_id !== workspaceId) {
+      throw fail(409, `project "${project.slug}" is in the workspace "${project.workspace_name}"; move it in the console first`);
     }
   }
   let created = false;
   if (!project) {
+    const personal = personalWorkspaceId(userId);
+    const teams = workspaces.filter((w) => w.id !== personal).map(({ slug, name }) => ({ slug, name }));
+    if (!workspaceId && body.ask_workspace && teams.length) {
+      const own = { slug: "personal", name: workspaces.find((w) => w.id === personal)?.name ?? "Personal workspace" };
+      return c.json({ error: "choose a workspace for the new project", workspaces: [own, ...teams] }, 409);
+    }
     const name = body.name ?? body.slug ?? body.repo_id!;
-    const org = await createAuth(c.env).api.createOrganization({ body: { name, slug: body.slug ?? slugFor(name), userId } });
-    if (!org) throw fail(409, "the project could not be created");
-    project = { id: org.id, slug: org.slug, name: org.name, role: "owner" };
+    const target = workspaceId ?? (await ensurePersonalWorkspace(db, userId));
+    project = await createProject(db, userId, target, name, body.slug ?? slugFor(name, "project"));
+    if (!project) throw fail(409, "the project could not be created; name a workspace you belong to");
     created = true;
   }
   if (body.repo_id) {
-    await c.env.DB.prepare("INSERT INTO project_repos (project_id, repo_id) VALUES (?, ?) ON CONFLICT (project_id) DO NOTHING")
+    await db.prepare("INSERT INTO project_repos (project_id, repo_id) VALUES (?, ?) ON CONFLICT (project_id) DO NOTHING")
       .bind(project.id, body.repo_id)
       .run();
   }
-  const { id, key } = await mintProjectKey(c.env.DB, project.id, userId, body.label.trim());
-  return c.json({ created, project: { slug: project.slug, name: project.name, role: project.role }, key_id: id, key }, created ? 201 : 200);
+  const { id, key } = await mintProjectKey(db, project.id, userId, body.label.trim());
+  const { slug, name, role, workspace_name: workspace } = project;
+  return c.json({ created, project: { slug, name, role, workspace }, key_id: id, key }, created ? 201 : 200);
 });
 
 /** `sieve logout`: an account key revokes itself. */

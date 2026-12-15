@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import app from "@worker/index";
 import { createTestEnv, type TestEnv } from "./d1";
-import { addKey, call, createProject, ORIGIN, user } from "./helpers";
+import { addKey, call, createProject, invite, ORIGIN, user } from "./helpers";
 
 // A CIMD client: its client_id is the URL of its metadata document, served here by a test double.
 const CLIENT_ID = "https://client.test/oauth/metadata.json";
@@ -58,7 +58,7 @@ async function authorize(env: TestEnv, cookie: string | null, challenge: string)
 
 /** The project page: activate the project, then continue the authorization. */
 async function pickProject(env: TestEnv, cookie: string, pageUrl: string, projectId: string): Promise<string> {
-  expect((await call(env, cookie, "POST", "/api/auth/organization/set-active", { organizationId: projectId })).status).toBe(200);
+  expect((await call(env, cookie, "POST", "/api/oauth/project", { project_id: projectId })).status).toBe(200);
   const next = await call(env, cookie, "POST", "/api/auth/oauth2/continue", { postLogin: true, oauth_query: signedQuery(pageUrl) });
   expect(next.status).toBe(200);
   return next.body.url;
@@ -84,7 +84,7 @@ async function token(env: TestEnv, params: Record<string, string>) {
 
 const claims = (jwt: string) => JSON.parse(Buffer.from(jwt.split(".")[1]!, "base64url").toString()) as Record<string, unknown>;
 
-const projectId = (env: TestEnv, slug: string) => (env.sqlite.query("SELECT id FROM organization WHERE slug = ?").get(slug) as { id: string }).id;
+const projectId = (env: TestEnv, slug: string) => (env.sqlite.query("SELECT id FROM projects WHERE slug = ?").get(slug) as { id: string }).id;
 
 async function mcpClient(env: TestEnv, accessToken: string) {
   const transport = new StreamableHTTPClientTransport(new URL(RESOURCE), {
@@ -186,9 +186,9 @@ describe("OAuth on /mcp (CIMD client, authorization code + PKCE)", () => {
   test("removal from the project or a ban cuts the token off on the next request", async () => {
     const env = oauthEnv();
     const owner = await user(env, "owner@oauth.test");
-    const org = await createProject(env, owner, "shared");
+    await createProject(env, owner, "shared");
     const mate = await user(env, "mate@oauth.test");
-    const inv = await call(env, owner, "POST", "/api/auth/organization/invite-member", { email: "mate@oauth.test", role: "member", organizationId: org.id });
+    const inv = await invite(env, owner, "shared", "mate@oauth.test");
     expect((await call(env, mate, "POST", `/api/invitations/${inv.body.id}/accept`)).status).toBe(200);
 
     const { access_token } = (await grant(env, mate, "shared")).body;
@@ -206,7 +206,7 @@ describe("OAuth on /mcp (CIMD client, authorization code + PKCE)", () => {
     env.sqlite.query(`UPDATE "user" SET banned = 0 WHERE id = ?`).run(mateId);
     expect((await rpc(access_token)).status).toBe(200);
 
-    env.sqlite.query("DELETE FROM member WHERE userId = ?").run(mateId);
+    env.sqlite.query("DELETE FROM project_members WHERE user_id = ?").run(mateId);
     const removed = await rpc(access_token);
     expect(removed.status).toBe(403);
     expect(((await removed.json()) as { error: { message: string } }).error.message).toContain("no longer has access");

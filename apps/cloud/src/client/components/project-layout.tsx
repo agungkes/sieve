@@ -50,7 +50,7 @@ export function ProjectLayout({ slug, children }: { slug: string; children: Reac
       {stats.status === "error" && <Failure error={stats.error} onRetry={retryStats} />}
       {stats.status === "ok" && (
         <p className="text-muted-foreground">
-          <code>{project.slug}</code> · you are {project.role} · {plural(stats.data.memories, "memory", "memories")} ·{" "}
+          <code>{project.slug}</code> · in {project.workspace_name} · you are {project.role} · {plural(stats.data.memories, "memory", "memories")} ·{" "}
           {plural(stats.data.sources, "shared source")} · {plural(stats.data.events, "sync event")}
         </p>
       )}

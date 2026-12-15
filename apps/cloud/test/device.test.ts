@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import app from "@worker/index";
 import { createTestEnv, type TestEnv } from "./d1";
-import { call, createProject, user } from "./helpers";
+import { call, createProject, invite, user } from "./helpers";
 
 /** A request as the sieve CLI sends it: no cookies, no Origin. */
 async function cli(env: TestEnv, method: string, path: string, body?: unknown, token?: string) {
@@ -109,8 +109,7 @@ test("link by repo is scoped to the user: invited teammates join the owner's pro
   expect(theirs.body.project.slug).not.toBe(first.body.project.slug);
 
   const teammate = await user(env, "mate3@cli.dev");
-  const org = env.sqlite.query("SELECT id FROM organization WHERE slug = ?").get(first.body.project.slug) as { id: string };
-  const inv = await call(env, owner, "POST", "/api/auth/organization/invite-member", { email: "mate3@cli.dev", role: "member", organizationId: org.id });
+  const inv = await invite(env, owner, first.body.project.slug, "mate3@cli.dev");
   expect((await call(env, teammate, "POST", `/api/invitations/${inv.body.id}/accept`)).status).toBe(200);
   const shared = await linkRepo(await accountKey(teammate));
   expect(shared.body).toMatchObject({ created: false, project: { slug: first.body.project.slug, role: "member" } });

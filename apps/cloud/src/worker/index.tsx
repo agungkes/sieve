@@ -9,6 +9,7 @@ import { mcpRoutes } from "./routes/mcp";
 import { pageRoutes } from "./routes/pages";
 import { projectRoutes } from "./routes/projects";
 import { syncRoutes } from "./routes/sync";
+import { workspaceRoutes } from "./routes/workspaces";
 
 const app = new Hono<AppEnv>();
 
@@ -26,6 +27,7 @@ app.route("/", mcpRoutes);
 app.route("/", authRoutes);
 app.route("/", invitationRoutes);
 app.route("/", projectRoutes);
+app.route("/", workspaceRoutes);
 app.route("/api/admin", adminApi);
 app.route("/", pageRoutes);
 

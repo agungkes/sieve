@@ -1,37 +1,50 @@
-import { Hono } from "hono";
+import { projectIdSchema } from "@agungkes/sieve-core";
+import { type Context, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import * as z from "zod/mini";
 import { mintProjectKey } from "@worker/auth/api-key";
 import { isSuperadmin } from "@worker/auth/better-auth";
-import { findMemories, getSource, listSources, projectStats, searchShared } from "@worker/db/store";
-import { type AppEnv, fail, type Project, parse, readJson, sameOrigin, session } from "@worker/lib/http";
+import { deleteProject, findMemories, getSource, listSources, projectStats, searchShared } from "@worker/db/store";
+import {
+  createProject,
+  ensurePersonalWorkspace,
+  isAdmin,
+  isOwner,
+  type Project,
+  projectBySlug,
+  projectsOf,
+  workspaceById,
+  workspacesOf,
+} from "@worker/db/workspaces";
+import { type AppEnv, fail, parse, readJson, sameOrigin, session } from "@worker/lib/http";
+import { createInvitation, type InviteTarget, listInvitations } from "./invitations";
 
-// Console API: session cookie + project membership. :project is the organization slug.
+// Console API: session cookie + access to the project, its own or through its workspace. :project is the slug.
 const membership = createMiddleware<AppEnv>(async (c, next) => {
-  const project = await c.env.DB.prepare(
-    `SELECT o.id, o.slug, o.name, m.role FROM organization o
-     JOIN member m ON m.organizationId = o.id AND m.userId = ? WHERE o.slug = ?`,
-  )
-    .bind(c.get("user").id, c.req.param("project"))
-    .first<Project>();
+  const project = await projectBySlug(c.env.DB, c.get("user").id, c.req.param("project")!);
   if (!project) throw fail(404, "project not found, or you are not a member of it");
   c.set("project", project);
   await next();
 });
 
-const isAdmin = (p: Project) => p.role.split(",").some((r) => r === "owner" || r === "admin");
-
 export const projectRoutes = new Hono<AppEnv>();
 
 projectRoutes.get("/api/projects", session, async (c) => {
-  const { results } = await c.env.DB.prepare(
-    `SELECT o.id, o.slug, o.name, m.role FROM member m JOIN organization o ON o.id = m.organizationId
-     WHERE m.userId = ? ORDER BY o.name`,
-  )
-    .bind(c.get("user").id)
-    .all<Project>();
   const { role, ...user } = c.get("user");
-  return c.json({ user: { ...user, superadmin: isSuperadmin(role) }, projects: results });
+  const [projects, workspaces] = await Promise.all([projectsOf(c.env.DB, user.id), workspacesOf(c.env.DB, user.id)]);
+  return c.json({ user: { ...user, superadmin: isSuperadmin(role) }, projects, workspaces });
+});
+
+/** Any member of a workspace can create projects in it; without `workspace_id` the project goes to their personal one. */
+projectRoutes.post("/api/projects", session, sameOrigin, async (c) => {
+  const userId = c.get("user").id;
+  const name = z.string().check(z.trim(), z.minLength(1), z.maxLength(100));
+  const body = parse(z.object({ name, slug: projectIdSchema, workspace_id: z.optional(z.string()) }), await readJson(c));
+  const workspaceId = body.workspace_id ?? (await ensurePersonalWorkspace(c.env.DB, userId));
+  if (!(await workspaceById(c.env.DB, userId, workspaceId))) throw fail(404, "workspace not found, or you are not a member of it");
+  const project = await createProject(c.env.DB, userId, workspaceId, body.name, body.slug);
+  if (!project) throw fail(409, `the project id "${body.slug}" is taken; pick another`);
+  return c.json(project, 201);
 });
 
 const projects = new Hono<AppEnv>();
@@ -131,7 +144,7 @@ projects.get("/keys", async (c) => {
      WHERE k.project_id = ?1 AND k.revoked_at IS NULL AND (?2 OR k.user_id = ?3)
      ORDER BY k.created_at DESC`,
   )
-    .bind(p.id, isAdmin(p) ? 1 : 0, c.get("user").id)
+    .bind(p.id, isAdmin(p.role) ? 1 : 0, c.get("user").id)
     .all();
   return c.json({ keys: results });
 });
@@ -148,29 +161,81 @@ projects.delete("/keys/:id", async (c) => {
     .bind(c.req.param("id"), p.id)
     .first<{ user_id: string | null }>();
   if (!key) throw fail(404, "key not found in this project");
-  if (key.user_id !== c.get("user").id && !isAdmin(p)) throw fail(403, "only owners and admins can revoke other people's keys");
+  if (key.user_id !== c.get("user").id && !isAdmin(p.role)) throw fail(403, "only owners and admins can revoke other people's keys");
   await c.env.DB.prepare("UPDATE api_keys SET revoked_at = ? WHERE id = ?").bind(Date.now(), c.req.param("id")).run();
   return c.json({ revoked: c.req.param("id") });
 });
 
-/** Owners and admins: pending links, and who joined through which link (the invited email is only a label). */
-projects.get("/invitations", async (c) => {
+const inviteTarget = (p: Project): InviteTarget => ({ workspaceId: p.workspace_id, projectId: p.id, role: p.role });
+projects.get("/invitations", (c) => listInvitations(c, inviteTarget(c.get("project"))));
+projects.post("/invitations", (c) => createInvitation(c, inviteTarget(c.get("project"))));
+
+/** Everyone who can open the project. `project_role` is null for people who are here only through the workspace. */
+projects.get("/members", async (c) => {
   const p = c.get("project");
-  if (!isAdmin(p)) throw fail(403, "only owners and admins can see invitations");
   const { results } = await c.env.DB.prepare(
-    `SELECT i.id, i.email, coalesce(i.role, 'member') AS role, i.status, i.expiresAt, i.accepted_at,
-            u.name AS joined_name, u.email AS joined_email, m.id AS member_id
-     FROM invitation i LEFT JOIN "user" u ON u.id = i.accepted_by
-     LEFT JOIN member m ON m.organizationId = i.organizationId AND m.userId = i.accepted_by
-     WHERE i.organizationId = ? ORDER BY i.createdAt DESC LIMIT 200`,
+    `SELECT u.id AS user_id, u.name, u.email, a.role, d.role AS project_role, m.role AS workspace_role
+     FROM project_access a JOIN "user" u ON u.id = a.user_id
+     LEFT JOIN project_members d ON d.project_id = a.project_id AND d.user_id = a.user_id
+     LEFT JOIN member m ON m.organizationId = ?2 AND m.userId = a.user_id
+     WHERE a.project_id = ?1 ORDER BY d.role IS NULL, u.name`,
   )
-    .bind(p.id)
-    .all<{ status: string; expiresAt: string; accepted_at: number | null }>();
-  const now = new Date().toISOString();
-  return c.json({
-    pending: results.filter((i) => i.status === "pending" && i.expiresAt > now),
-    joined: results.filter((i) => i.status === "accepted" && i.accepted_at),
-  });
+    .bind(p.id, p.workspace_id)
+    .all();
+  return c.json({ members: results });
+});
+
+/** Admins manage members and admins, only owners touch owners, and everyone may remove themselves. */
+async function requireManageable(c: Context<AppEnv>, userId: string) {
+  const p = c.get("project");
+  const row = await c.env.DB.prepare("SELECT role FROM project_members WHERE project_id = ? AND user_id = ?").bind(p.id, userId).first<{ role: string }>();
+  if (!row) throw fail(404, "this person was not added to the project itself; people from the workspace are managed there");
+  if (userId !== c.get("user").id && (!isAdmin(p.role) || (isOwner(row.role) && !isOwner(p.role)))) {
+    throw fail(403, "your role does not let you change this member");
+  }
+}
+
+projects.patch("/members/:user", async (c) => {
+  const p = c.get("project");
+  const { role } = parse(z.object({ role: z.enum(["member", "admin", "owner"]) }), await readJson(c));
+  if (!isAdmin(p.role) || (role === "owner" && !isOwner(p.role))) throw fail(403, "your role does not let you give this role");
+  await requireManageable(c, c.req.param("user"));
+  await c.env.DB.prepare("UPDATE project_members SET role = ? WHERE project_id = ? AND user_id = ?").bind(role, p.id, c.req.param("user")).run();
+  return c.json({ user_id: c.req.param("user"), role });
+});
+
+/** Removes someone from the project, or leaves it (your own id). Access through the workspace stays. */
+projects.delete("/members/:user", async (c) => {
+  await requireManageable(c, c.req.param("user"));
+  await c.env.DB.prepare("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").bind(c.get("project").id, c.req.param("user")).run();
+  return c.json({ removed: c.req.param("user") });
+});
+
+/**
+ * Moves the project to another workspace: everyone there gains access, and people who had it only through the old
+ * workspace lose it. Needs an owner or admin of the current workspace, so a member cannot take a team project away.
+ */
+projects.post("/move", async (c) => {
+  const p = c.get("project");
+  const { workspace_id } = parse(z.object({ workspace_id: z.string() }), await readJson(c));
+  const userId = c.get("user").id;
+  const [from, to] = await Promise.all([workspaceById(c.env.DB, userId, p.workspace_id), workspaceById(c.env.DB, userId, workspace_id)]);
+  if (!from || !isAdmin(from.role)) throw fail(403, "only owners and admins of the project's workspace can move it");
+  if (!to) throw fail(404, "workspace not found, or you are not a member of it");
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE projects SET workspace_id = ? WHERE id = ?").bind(to.id, p.id),
+    c.env.DB.prepare("UPDATE invitation SET organizationId = ? WHERE project_id = ?").bind(to.id, p.id),
+  ]);
+  return c.json({ slug: p.slug, workspace_id: to.id });
+});
+
+projects.delete("/", async (c) => {
+  const p = c.get("project");
+  if (!isOwner(p.role)) throw fail(403, "only owners can delete a project");
+  const { confirm } = parse(z.object({ confirm: z.string() }), await readJson(c));
+  if (confirm !== p.slug) throw fail(400, "type the project id exactly to confirm");
+  await deleteProject(c.env.DB, p.id);
+  return c.json({ deleted: p.slug });
 });
 
 projectRoutes.route("/api/projects/:project", projects);

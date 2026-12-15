@@ -2,19 +2,23 @@ import { type FormEvent, useState } from "react";
 import { Confirm } from "@/components/confirm";
 import { CopyField } from "@/components/copy-field";
 import { ItemList } from "@/components/item-list";
-import { useProject } from "@/components/project-layout";
 import { Failure, Loading } from "@/components/status";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { auth, type Invitation, type JoinedInvitation, useApi } from "@/lib/api";
+import { type Invitation, type JoinedInvitation, request, useApi } from "@/lib/api";
 import { day } from "@/lib/format";
 import { useSession } from "@/lib/session";
 
-export default function InvitationsPage() {
-  const { project } = useProject();
+/** Invite links for one project or a whole workspace. `api` is the URL that owns `/invitations`. */
+export function Invitations({ api, kind, place, onRemove }: {
+  api: string;
+  kind: "project" | "workspace";
+  place: string;
+  onRemove: (joined: JoinedInvitation) => Promise<unknown>;
+}) {
   const { signedOut: onSignedOut } = useSession();
   const [version, setVersion] = useState(0);
   const [email, setEmail] = useState("");
@@ -22,7 +26,7 @@ export default function InvitationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<Invitation | null>(null);
   const [state, retry] = useApi<{ pending: Invitation[]; joined: JoinedInvitation[] }>(
-    `/api/projects/${encodeURIComponent(project.slug)}/invitations`,
+    `${api}/invitations`,
     onSignedOut,
     version,
   );
@@ -34,7 +38,7 @@ export default function InvitationsPage() {
     setError(null);
     if (!/^\S+@\S+$/.test(email.trim())) return setError("Enter the email address the person will sign in with.");
     try {
-      setCreated(await auth("/organization/invite-member", { email: email.trim(), role, organizationId: project.id }));
+      setCreated(await request<Invitation>(`${api}/invitations`, { method: "POST", body: { email: email.trim(), role } }));
       setEmail("");
       setVersion((v) => v + 1);
     } catch (err) {
@@ -46,6 +50,7 @@ export default function InvitationsPage() {
     <section aria-labelledby="invitations-title">
       <h2 id="invitations-title">Invitations</h2>
       <p className="mb-4 text-muted-foreground">
+        {kind === "workspace" ? "A link from here opens every project in this workspace." : "A link from here opens this project only, not the rest of its workspace."}{" "}
         Nothing is emailed. Create a link here and send it yourself. Whoever opens it while signed in can join once, so send it only to that
         person; it expires after 48 hours. The email is a label: below you see who actually joined with each link.
       </p>
@@ -99,7 +104,7 @@ export default function InvitationsPage() {
                   question={`Revoke the invitation for ${i.email}? The link stops working.`}
                   confirmLabel="Revoke invitation"
                   onConfirm={async () => {
-                    await auth("/organization/cancel-invitation", { invitationId: i.id });
+                    await request(`/api/invitations/${encodeURIComponent(i.id)}`, { method: "DELETE" });
                     setVersion((v) => v + 1);
                   }}
                 />
@@ -121,15 +126,15 @@ export default function InvitationsPage() {
                 <p className="text-muted-foreground">
                   {i.joined_name && <>{i.joined_name} · </>}
                   {i.role} · joined {day(i.accepted_at)}
-                  {!i.member_id && " · no longer a member"}
+                  {!i.active && " · no longer a member"}
                 </p>
-                {i.member_id && (
+                {i.active && (
                   <Confirm
-                    label="Remove from project"
-                    question={`Remove ${i.joined_email} from ${project.name}? Their API keys for this project stop working at once.`}
+                    label={`Remove from ${kind}`}
+                    question={`Remove ${i.joined_email} from ${place}? Their API keys for ${kind === "project" ? "this project" : "every project in it"} stop working at once.`}
                     confirmLabel="Remove member"
                     onConfirm={async () => {
-                      await auth("/organization/remove-member", { memberIdOrEmail: i.member_id, organizationId: project.id });
+                      await onRemove(i);
                       setVersion((v) => v + 1);
                     }}
                   />

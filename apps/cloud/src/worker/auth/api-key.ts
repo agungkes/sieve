@@ -21,9 +21,9 @@ export function generateKey(prefix = KEY_PREFIX): string {
 
 export interface Principal {
   keyId: string;
-  /** Organization id: the stable key every data row uses. */
+  /** The stable key every data row uses. */
   projectId: string;
-  /** Organization slug: what clients send as project_id / SIEVE_PROJECT_ID. */
+  /** What clients send as project_id / SIEVE_PROJECT_ID. */
   projectSlug: string;
   /** NULL for legacy keys created before accounts existed. */
   userId: string | null;
@@ -31,20 +31,21 @@ export interface Principal {
 
 /**
  * Looks the key up by hash (no plaintext comparison anywhere) in one query that also requires the key's
- * user to still be a member of the project and not banned, so removal or a ban cuts off their keys at once.
+ * user to still have access to the project and not be banned, so removal from the project or its workspace, or a
+ * ban, cuts off their keys at once.
  */
 export async function authenticate(db: Db, authorization: string | null): Promise<Principal | null> {
   const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? "")?.[1];
   if (!token?.startsWith(KEY_PREFIX)) return null;
   const row = await db
     .prepare(
-      `SELECT k.id, k.project_id, o.slug, k.user_id, k.last_used_at FROM api_keys k
-       JOIN organization o ON o.id = k.project_id
+      `SELECT k.id, k.project_id, p.slug, k.user_id, k.last_used_at FROM api_keys k
+       JOIN projects p ON p.id = k.project_id
        LEFT JOIN "user" u ON u.id = k.user_id
        WHERE k.key_hash = ? AND k.revoked_at IS NULL
          AND (k.user_id IS NULL OR (
            coalesce(u.banned, 0) = 0
-           AND EXISTS (SELECT 1 FROM member m WHERE m.organizationId = k.project_id AND m.userId = k.user_id)))`,
+           AND EXISTS (SELECT 1 FROM project_access a WHERE a.project_id = k.project_id AND a.user_id = k.user_id)))`,
     )
     .bind(await sha256Hex(token))
     .first<{ id: string; project_id: string; slug: string; user_id: string | null; last_used_at: number | null }>();

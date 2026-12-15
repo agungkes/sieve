@@ -280,10 +280,16 @@ export async function getSource(db: Db, projectId: string, sourceId: string) {
   return { source, chunks: results };
 }
 
-/** Deleting a project removes its data and keys too; the FTS triggers clean the shared-chunk indexes. */
-export async function deleteProjectData(db: Db, projectId: string): Promise<void> {
+/**
+ * Deletes a project with its data and keys. Members and invitations go through foreign keys, and the FTS triggers
+ * clean the shared-chunk indexes.
+ */
+export async function deleteProject(db: Db, projectId: string): Promise<void> {
   const tables = ["api_keys", "events", "memories", "shared_chunks", "shared_sources", "usage_daily", "sessions", "project_repos"];
-  await db.batch(tables.map((t) => db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(projectId)));
+  await db.batch([
+    ...tables.map((t) => db.prepare(`DELETE FROM ${t} WHERE project_id = ?`).bind(projectId)),
+    db.prepare("DELETE FROM projects WHERE id = ?").bind(projectId),
+  ]);
 }
 
 const SESSION_RETENTION_MS = 365 * 86_400_000;

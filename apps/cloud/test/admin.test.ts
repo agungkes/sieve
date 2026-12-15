@@ -4,7 +4,7 @@ import { superadminListSql, superadminSql } from "@scripts/keys";
 import { sha256Hex } from "@worker/auth/api-key";
 import app from "@worker/index";
 import { createTestEnv, type TestEnv } from "./d1";
-import { call, createProject, mintKey, user } from "./helpers";
+import { call, createProject, invite as inviteTo, mintKey, user } from "./helpers";
 
 const SECRET_MEMORY = "SECRET-memory-text-7f3a";
 const SECRET_CHUNK = "SECRET-chunk-text-91bc";
@@ -37,7 +37,7 @@ async function platform() {
   const env = createTestEnv();
   const owner = await user(env, "owner@team.dev");
   const org = await createProject(env, owner, "team");
-  const invite = await call(env, owner, "POST", "/api/auth/organization/invite-member", { email: "member@team.dev", role: "member", organizationId: org.id });
+  const invite = await inviteTo(env, owner, "team", "member@team.dev");
   const member = await user(env, "member@team.dev");
   await call(env, member, "POST", `/api/invitations/${invite.body.id}/accept`);
   const memberKey = await mintKey(env, member, "team", SECRET_LABEL);
@@ -155,7 +155,7 @@ describe("super admin actions", () => {
     for (const table of ["events", "memories", "shared_chunks", "shared_sources", "api_keys"]) {
       expect([table, env.sqlite.query(`SELECT count(*) AS n FROM ${table} WHERE project_id = ?`).get(org.id)]).toEqual([table, { n: 0 }]);
     }
-    expect(env.sqlite.query("SELECT count(*) AS n FROM member WHERE organizationId = ?").get(org.id)).toEqual({ n: 0 });
+    expect(env.sqlite.query("SELECT count(*) AS n FROM project_members WHERE project_id = ?").get(org.id)).toEqual({ n: 0 });
     expect((await call(env, boss, "GET", "/api/admin/audit")).body.entries[0]).toMatchObject({ action: "project.delete", target_label: "team" });
   });
 
