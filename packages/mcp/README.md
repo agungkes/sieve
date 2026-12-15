@@ -70,7 +70,7 @@ The plugin does not put `sieve` on `PATH`. Run `npx @agungkes/sieve <command>` f
 | `sieve upgrade` | Updates every integration to this version. `--uninstall` removes them. |
 | `sieve login` | Signs in to a sieve cloud through the browser (`--cloud-url URL`). |
 | `sieve whoami` | Shows who you are logged in as, your projects and this folder's link. |
-| `sieve link` | Syncs this repository with a cloud project, creating one if needed. |
+| `sieve link` | Syncs this repository with a cloud project, creating one if needed (`--workspace NAME` picks the workspace for a new one). |
 | `sieve unlink` | Stops syncing this repository. |
 | `sieve logout` | Revokes the stored keys and forgets them. |
 | `sieve auth status` | Shows the login without a network call. |
