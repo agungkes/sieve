@@ -5,8 +5,8 @@ import { createCloudAdapter } from "@agungkes/sieve/src/sync/adapter";
 import { createSyncWorker, memoryEvent } from "@agungkes/sieve/src/sync/worker";
 import worker from "@worker/index";
 import { createTestEnv } from "./d1";
-import { addKey } from "./helpers";
-import { mkdtempSync } from "node:fs";
+import { addKey, call, user } from "./helpers";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -129,3 +129,29 @@ test("sieve login, whoami and link: a repo gets its own cloud project, created o
     server.stop(true);
   }
 }, 20_000);
+
+test("sieve link asks for a workspace when the user is in a team's, then creates the project there", async () => {
+  const { writeCredentials } = await import("@agungkes/sieve/src/auth/credentials");
+  const { link, WorkspaceNeeded } = await import("@agungkes/sieve/src/setup/login");
+  const env = createTestEnv();
+  const server = Bun.serve({ port: 0, fetch: (req) => worker.fetch(req, env) });
+  try {
+    const cookie = await user(env, "dev@link.test");
+    const { key, id } = (await call(env, cookie, "POST", "/api/account-keys", { label: "laptop" })).body;
+    writeCredentials({ cloud_url: server.url.href, account_key: key, account_key_id: id, user: { name: "dev", email: "dev@link.test" }, created_at: 1, projects: {} });
+
+    // Alone in no workspace: nothing to ask.
+    expect(await link(realpathSync(tmpdir()), { project: "solo" })).toMatchObject({ created: true, project: { workspace: "dev's workspace" } });
+
+    const team = (await call(env, cookie, "POST", "/api/workspaces", { name: "Team" })).body;
+    const asked = await link(realpathSync(tmpdir()), { project: "shared" }).catch((e) => e);
+    expect(asked).toBeInstanceOf(WorkspaceNeeded);
+    expect(asked.choices).toEqual([{ slug: "personal", name: "dev's workspace" }, { slug: team.slug, name: "Team" }]);
+    expect(asked.message).toContain("--workspace");
+    expect(await link(realpathSync(tmpdir()), { project: "shared", workspace: team.slug })).toMatchObject({ created: true, project: { slug: "shared", workspace: "Team" } });
+    // It exists now, so linking it again asks nothing.
+    expect(await link(realpathSync(tmpdir()), { project: "shared" })).toMatchObject({ created: false, project: { workspace: "Team" } });
+  } finally {
+    server.stop(true);
+  }
+});

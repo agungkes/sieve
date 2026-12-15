@@ -23,6 +23,15 @@ export interface CloudProject {
   slug: string;
   name: string;
   role: string;
+  /** Workspace name; absent from clouds deployed before workspaces. */
+  workspace?: string;
+}
+
+/** The new project could go to several workspaces; nothing was created. Call `link` again with one `slug` as `workspace`. */
+export class WorkspaceNeeded extends Error {
+  constructor(readonly choices: Array<{ slug: string; name: string }>) {
+    super(`choose where the new project goes: pass --workspace with one of ${choices.map((w) => w.slug).join(", ")}`);
+  }
 }
 
 async function call(base: string, path: string, init: { method?: string; body?: unknown; token?: string } = {}): Promise<{ status: number; body: any }> {
@@ -151,13 +160,18 @@ export function repoOf(realRoot: string): { repo_id: string; name: string } {
 
 /**
  * `sieve link`: by default finds the user's project for this repo (an invited teammate gets the shared one) or
- * creates one they own; `project` picks a project by slug instead. Stores a project key for this machine.
+ * creates one they own; `project` picks a project by slug instead. `workspace` (id, name or "personal") says where a new
+ * project goes; without it, WorkspaceNeeded is thrown when the user is in more than their personal workspace. Stores a project key for this machine.
  */
-export async function link(realRoot: string, opts: { project?: string; name?: string } = {}): Promise<{ created: boolean; project: CloudProject }> {
+export async function link(realRoot: string, opts: { project?: string; name?: string; workspace?: string } = {}): Promise<{ created: boolean; project: CloudProject }> {
   const creds = requireLogin();
   const target = opts.project ? { slug: opts.project, name: opts.name } : { ...repoOf(realRoot), ...(opts.name ? { name: opts.name } : {}) };
-  const r = await call(creds.cloud_url, "/v1/account/projects", { body: { ...target, label: machineLabel() }, token: creds.account_key });
+  const r = await call(creds.cloud_url, "/v1/account/projects", {
+    body: { ...target, label: machineLabel(), ...(opts.workspace ? { workspace: opts.workspace } : { ask_workspace: true }) },
+    token: creds.account_key,
+  });
   if (r.status === 401) throw new Error("the stored login was revoked; run sieve login");
+  if (r.status === 409 && Array.isArray(r.body?.workspaces)) throw new WorkspaceNeeded(r.body.workspaces);
   if (r.status !== 200 && r.status !== 201) throw new Error(message(r));
   const project = r.body.project as CloudProject;
   const old = creds.projects[project.slug];

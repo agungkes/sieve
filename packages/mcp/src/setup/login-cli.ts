@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { readCredentials, readLink } from "../auth/credentials";
 import { ROOT } from "../sdk/workspace";
-import { link, login, openBrowser } from "./login";
+import { link, login, openBrowser, WorkspaceNeeded } from "./login";
 import { normalizeUrl } from "./targets";
 
 const cancelled = <T>(value: T): Exclude<T, symbol> => {
@@ -30,9 +30,18 @@ export async function loginInteractive(cloudUrl: string) {
   return creds;
 }
 
-export async function linkInteractive(root: string, opts: { project?: string; name?: string } = {}) {
-  const { created, project } = await link(root, opts);
-  p.log.success(`${created ? "Created" : "Linked to"} project ${project.name} (${project.slug})${created ? ", you are its owner" : ""}. This folder now syncs with it.`);
+export async function linkInteractive(root: string, opts: { project?: string; name?: string; workspace?: string } = {}) {
+  const { created, project } = await link(root, opts).catch(async (e) => {
+    if (!(e instanceof WorkspaceNeeded) || !process.stdin.isTTY) throw e;
+    const workspace = cancelled(
+      await p.select({
+        message: "Which workspace gets the new project? Everyone in it can open the project.",
+        options: e.choices.map((w) => ({ value: w.slug, label: w.name, ...(w.slug === "personal" ? { hint: "personal" } : {}) })),
+      }),
+    );
+    return link(root, { ...opts, workspace });
+  });
+  p.log.success(`${created ? "Created" : "Linked to"} project ${project.name} (${project.slug})${project.workspace ? ` in ${project.workspace}` : ""}${created ? ", you are its owner" : ""}. This folder now syncs with it.`);
 }
 
 export async function runLogin(argv: string[]): Promise<void> {
@@ -47,8 +56,8 @@ export async function runLogin(argv: string[]): Promise<void> {
 }
 
 export async function runLink(argv: string[]): Promise<void> {
-  const { values } = parseArgs({ args: argv, options: { project: { type: "string" }, name: { type: "string" } } });
-  await linkInteractive(here(), { project: values.project, name: values.name });
+  const { values } = parseArgs({ args: argv, options: { project: { type: "string" }, name: { type: "string" }, workspace: { type: "string" } } });
+  await linkInteractive(here(), { project: values.project, name: values.name, workspace: values.workspace });
 }
 
 /** Local-only view of the login (whoami asks the server). `header`/`token` print the key for this folder's project. */

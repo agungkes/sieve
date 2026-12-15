@@ -15,6 +15,7 @@ const USAGE = `usage:
   sieve login [--cloud-url URL]              sign in through the browser (stores a per-machine account key)
   sieve whoami                               who you are logged in as, your projects, and this folder's link
   sieve link [--project SLUG] [--name NAME]  sync this repo with a cloud project, creating it if nobody has it yet
+             [--workspace NAME]              where a new project goes: a workspace name or id, or "personal"
   sieve unlink                               stop syncing this repo
   sieve logout                               revoke the stored keys and forget them
   sieve auth status|header|token             offline login status; header/token print this folder's project key
