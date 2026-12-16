@@ -15,8 +15,8 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { type Console, useApi } from "@/lib/api";
-import { usePath } from "@/lib/router";
-import { PROJECT_KEY, useSession } from "@/lib/session";
+import { match, usePath } from "@/lib/router";
+import { PROJECT_KEY, useSession, WORKSPACE_KEY } from "@/lib/session";
 
 export type Crumb = { label: string; href: string };
 
@@ -37,7 +37,7 @@ export function useShell(): Shell {
 export function AppShell({ layout, slug, trail, children }: { layout: "shell" | "project" | "admin"; slug?: string; trail: Crumb[]; children: ReactNode }) {
   const { signedOut } = useSession();
   const path = usePath();
-  // Refetched on every navigation so the switcher never lists a project that was just created, left or deleted;
+  // Refetched on every navigation so the sidebar never misses a project or workspace that was just created, left or deleted;
   // the previous list stays on screen while it reloads.
   const [state, retry] = useApi<Console>("/api/projects", signedOut, path);
   const last = useRef<Console | null>(null);
@@ -48,8 +48,15 @@ export function AppShell({ layout, slug, trail, children }: { layout: "shell" | 
   }
 
   const { user, projects, workspaces } = data;
-  // Outside a project (project list, platform admin) the sidebar keeps showing the project used last in this tab.
-  const current = projects.find((p) => p.slug === (slug ?? sessionStorage.getItem(PROJECT_KEY)));
+  // Outside a project (profile, platform admin) the sidebar keeps showing the project used last in this tab,
+  // except on the page of another workspace.
+  const opened = match("/workspaces/:id", path)?.id;
+  const recent = projects.find((p) => p.slug === (slug ?? sessionStorage.getItem(PROJECT_KEY)));
+  const current = opened && recent?.workspace_id !== opened ? undefined : recent;
+  // A project guest is not in its workspace, so there is none to show.
+  const workspace = current
+    ? workspaces.find((w) => w.id === current.workspace_id)
+    : (workspaces.find((w) => w.id === (opened ?? sessionStorage.getItem(WORKSPACE_KEY))) ?? workspaces[0]);
   const root: Crumb[] =
     layout === "project" && slug
       ? [{ label: projects.find((p) => p.slug === slug)?.name ?? slug, href: `/projects/${encodeURIComponent(slug)}/overview` }]
@@ -68,7 +75,7 @@ export function AppShell({ layout, slug, trail, children }: { layout: "shell" | 
           >
             Skip to content
           </a>
-          <AppSidebar user={user} projects={projects} workspaces={workspaces} current={current} />
+          <AppSidebar user={user} projects={projects} workspaces={workspaces} workspace={workspace} current={current} />
           <SidebarInset>
             <header className="flex min-h-14 shrink-0 items-center gap-2 border-b px-2 py-1.5 sm:px-4">
               <SidebarTrigger />

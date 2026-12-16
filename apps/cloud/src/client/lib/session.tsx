@@ -2,7 +2,9 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useS
 import { auth, type Load, type Policy, request, type User } from "./api";
 import { navigate } from "./router";
 
+/** The project and workspace used last in this tab. */
 export const PROJECT_KEY = "sieve.project";
+export const WORKSPACE_KEY = "sieve.workspace";
 
 type Session = {
   state: Load<{ user: User } | null>;
@@ -41,6 +43,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async (to = "/sign-in") => {
     await auth("/sign-out", {}).catch(() => undefined);
     sessionStorage.removeItem(PROJECT_KEY);
+    sessionStorage.removeItem(WORKSPACE_KEY);
     setNotice(null);
     navigate(to);
     reload();

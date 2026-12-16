@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { auth, useApi, type Workspace, type WorkspaceMember } from "@/lib/api";
 import { isAdmin, plural } from "@/lib/format";
 import { navigate } from "@/lib/router";
-import { useSession } from "@/lib/session";
+import { PROJECT_KEY, useSession, WORKSPACE_KEY } from "@/lib/session";
 
 /** /workspaces/:id: its projects, the people in it, and invite links that open all of it. */
 export default function WorkspacePage({ id }: { id: string }) {
@@ -32,6 +32,9 @@ export default function WorkspacePage({ id }: { id: string }) {
     );
   }
   const own = projects.filter((p) => p.workspace_id === id);
+  sessionStorage.setItem(WORKSPACE_KEY, id);
+  // A project from another workspace would switch the sidebar back on the next page.
+  if (!own.some((p) => p.slug === sessionStorage.getItem(PROJECT_KEY))) sessionStorage.removeItem(PROJECT_KEY);
   return (
     <>
       <h1 className="wrap-anywhere">{workspace.name}</h1>
@@ -110,6 +113,8 @@ function Members({ workspace }: { workspace: Workspace }) {
               }}
               onLeave={async () => {
                 await auth("/organization/leave", { organizationId });
+                sessionStorage.removeItem(PROJECT_KEY);
+                sessionStorage.removeItem(WORKSPACE_KEY);
                 refreshProjects();
                 navigate("/projects");
               }}

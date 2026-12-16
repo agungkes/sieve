@@ -51,7 +51,7 @@ src/
       admin/users/  admin/projects/  admin/audit/    /admin/* (super admins only)
       not-found/             any other console URL
     components/              pieces used by several pages: project and admin layouts, links, confirmations, status messages
-      app-shell/             the signed-in frame (shadcn sidebar-07): project switcher, page links, account menu, breadcrumb
+      app-shell/             the signed-in frame (shadcn sidebar-07): workspace switcher, page links, account menu, breadcrumb
       ui/                    shadcn/ui components, edited for the console (see CLAUDE.md, Styling)
     hooks/                   use-mobile (the sidebar's mobile breakpoint)
     lib/                     API client, router, session, formatting, cn()
@@ -442,7 +442,7 @@ Gemini CLI (`.gemini/settings.json`):
 
 ## Console
 
-The console at `/` covers sign-in and sign-up, invite links (`/invite/<id>`), a project switcher grouped by workspace, creating projects and workspaces, per workspace its projects, members and invitations, and per project: memories with search, shared sources and their chunks, members, invitations and API keys. Super admins also get a "Platform admin" link to `/admin`. Removing a member, revoking a key or an invitation, leaving a project, banning a user and deleting a project ask for confirmation inline first.
+The console at `/` covers sign-in and sign-up, invite links (`/invite/<id>`), a workspace switcher that also lists projects shared with you alone, creating projects and workspaces, per workspace its projects, members and invitations, and per project: memories with search, shared sources and their chunks, members, invitations and API keys. Super admins also get a "Platform admin" link to `/admin`. Removing a member, revoking a key or an invitation, leaving a project, banning a user and deleting a project ask for confirmation inline first.
 
 Its JSON endpoints, besides better-auth's own (`/api/auth/*`, including the organization routes for workspace members, renaming, leaving and deleting):
 
