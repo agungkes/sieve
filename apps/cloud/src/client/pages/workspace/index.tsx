@@ -6,7 +6,7 @@ import { Link } from "@/components/link";
 import { MemberRow } from "@/components/member-row";
 import { ProjectList } from "@/components/project-list";
 import { Failure, Loading } from "@/components/status";
-import { Alert } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -44,7 +44,9 @@ export default function WorkspacePage({ id }: { id: string }) {
           <ProjectList projects={own} />
         ) : (
           <Alert>
-            No projects here yet. Create one under <Link href="/projects">Projects</Link>, or run sieve link in a repo and pick this workspace.
+            <AlertDescription>
+              No projects here yet. Create one under <Link href="/projects">Projects</Link>, or run sieve link in a repo and pick this workspace.
+            </AlertDescription>
           </Alert>
         )}
       </section>

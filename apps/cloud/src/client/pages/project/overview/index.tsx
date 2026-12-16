@@ -4,7 +4,7 @@ import { NoUsage } from "@/components/no-usage";
 import { useProject } from "@/components/project-layout";
 import { Tile, Tiles } from "@/components/tiles";
 import { Failure, Loading } from "@/components/status";
-import { Alert } from "@/components/ui/alert";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { buttonVariants } from "@/components/ui/button";
 import { type ActivityEvent, type SessionSummary, useApi } from "@/lib/api";
 import { compact, size } from "@/lib/format";
@@ -91,11 +91,13 @@ export default function OverviewPage() {
             </>
           ) : (
             <Alert>
-              No sessions from you yet. Your local sieve sends them once cloud sync is set up; see{" "}
-              <Link className={buttonVariants({ variant: "link", size: "inline" })} href={href("sessions")}>
-                Sessions
-              </Link>
-              .
+              <AlertDescription>
+                No sessions from you yet. Your local sieve sends them once cloud sync is set up; see{" "}
+                <Link className={buttonVariants({ variant: "link", size: "inline" })} href={href("sessions")}>
+                  Sessions
+                </Link>
+                .
+              </AlertDescription>
             </Alert>
           ))}
       </section>
