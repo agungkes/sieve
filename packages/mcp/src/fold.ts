@@ -90,6 +90,27 @@ function collapseRepeats(lines: string[], counter: { n: number }): string[] {
   return out;
 }
 
+const ATTACHMENT_HEAD = /^(\s*attachment #\d+: .*?)\s*(\([^)]*\))?\s*─{3,}\s*$/; // Playwright list/line reporter
+const RULE = /^\s*─{3,}\s*$/;
+
+/** Shortens each Playwright `attachment #N: name (type) ───` ... `───` block to one line holding its first path. */
+function foldAttachments(lines: string[], counter: { n: number }): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = ATTACHMENT_HEAD.exec(lines[i]!);
+    const end = m ? lines.findIndex((l, j) => j > i && j <= i + 12 && RULE.test(l)) : -1;
+    if (!m || end < 0) {
+      out.push(lines[i]!);
+      continue;
+    }
+    const path = lines.slice(i + 1, end).find((l) => l.trim())?.trim();
+    out.push(path ? `${m[1]}: ${path}` : m[1]!);
+    counter.n++;
+    i = end;
+  }
+  return out;
+}
+
 const GREP = /^([^\s:][^:]*):(\d+):(.*)$/;
 
 /** Groups runs of `file:line:text` matches under one file header so the path is printed once. */
@@ -136,7 +157,8 @@ const STATUS_LINE = /^\[(exit -?\d+|timed out|exit null)[^\]]*\]$/;
 
 /**
  * Deterministic, content-aware shortening of tool output, modelled on context-mode's output folding: passing tests,
- * progress noise, library stack frames, repeated lines, grep matches and long JSON arrays shrink to counted lines.
+ * progress noise, library stack frames, repeated lines, grep matches and long JSON arrays shrink to counted lines, and
+ * Playwright attachment blocks to one line each.
  * Failing tests, error lines and summaries are left exactly as printed. The caller archives the full output.
  */
 export function foldOutput(output: string): Folded {
@@ -166,6 +188,8 @@ export function foldOutput(output: string): Folded {
   lines = foldRuns(lines, PROGRESS, 3, (n) => `... ${n} progress lines folded`, progress);
   const frames = { n: 0 };
   lines = foldRuns(lines, LIBRARY_FRAME, 2, (n) => `    ... ${n} library frames`, frames);
+  const attachments = { n: 0 };
+  lines = foldAttachments(lines, attachments);
   const repeats = { n: 0 };
   lines = collapseRepeats(lines, repeats);
   const grouped = { n: 0 };
@@ -174,6 +198,7 @@ export function foldOutput(output: string): Folded {
   if (passed.n) notes.push(`${passed.n} passing tests`);
   if (progress.n) notes.push(`${progress.n} progress lines`);
   if (frames.n) notes.push(`${frames.n} library stack frames`);
+  if (attachments.n) notes.push(`${attachments.n} attachment blocks`);
   if (repeats.n) notes.push(`${repeats.n} repeated lines`);
   if (grouped.n) notes.push(`${grouped.n} matches grouped by file`);
   const text = lines.join("\n");

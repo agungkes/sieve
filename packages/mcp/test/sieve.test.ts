@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { byteLen, chunkMarkdown, formatMemories, htmlToMarkdown, isBlockedIp, MAX_CHUNK_BYTES, RECALL_MAX_BYTES, SNIPPET_BYTES } from "@agungkes/sieve-core";
 import { getStats, openDb, recordSavings } from "../src/db/client";
-import { indexContent, search } from "../src/db/fts";
+import { forgetSources, indexContent, search, searchMany } from "../src/db/fts";
 import { memoryId, recallMemories, upsertMemory } from "../src/db/memory";
 import type { SyncEvent } from "@agungkes/sieve-core";
 import { createCloudAdapter } from "../src/sync/adapter";
@@ -92,6 +92,21 @@ describe("fts", () => {
     expect(search(db, "logging", { sourceIds: [other.sourceId] })).toHaveLength(1);
     expect(indexContent(db, "Unrelated text about logging in later.", { label: "dup", kind: "text" }).reused).toBe(true);
     expect(() => search(db, 'NEAR( "unbalanced * OR')).not.toThrow();
+  });
+
+  test("searchMany leaves out chunks an earlier query already returned", () => {
+    const out = searchMany(db, ["login tokens", "login handler"]);
+    expect(out.match(new RegExp(doc.sourceId, "g"))).toHaveLength(1);
+    expect(out).toContain('## "login handler": only hits already shown above');
+  });
+
+  test("forgetSources removes sources but keeps memories", () => {
+    const junk = indexContent(db, "jira dump forgetme", { label: "jira", kind: "exec" });
+    upsertMemory(db, { key: "keepme", content: "kept", tags: [], scope: "local" });
+    const mem = memoryId("keepme");
+    expect(forgetSources(db, [junk.sourceId, mem, "src_nope"])).toEqual({ removed: [junk.sourceId], missing: ["src_nope"], memories: [mem] });
+    expect(search(db, "forgetme")).toHaveLength(0);
+    expect(search(db, "keepme")).toHaveLength(1);
   });
 
   test("snippets are capped", () => {
@@ -289,7 +304,7 @@ describe("cloud sync", () => {
   });
 });
 
-const TOOLS = ["sieve_batch", "sieve_discover", "sieve_execute", "sieve_index", "sieve_recall", "sieve_remember", "sieve_resume", "sieve_search", "sieve_stats", "sieve_upgrade"];
+const TOOLS = ["sieve_batch", "sieve_discover", "sieve_execute", "sieve_forget", "sieve_index", "sieve_recall", "sieve_remember", "sieve_resume", "sieve_search", "sieve_stats", "sieve_upgrade"];
 const ENTRY = join(import.meta.dir, "../src/index.ts");
 
 async function mcpClient(env: Record<string, string>) {

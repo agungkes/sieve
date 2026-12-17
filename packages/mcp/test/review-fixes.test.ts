@@ -94,7 +94,7 @@ describe("tools end to end", () => {
       expect(old.isError).toBe(true);
       expect(old.content[0]!.text).toContain("queries");
       const { tools } = await client.listTools();
-      expect(tools.length).toBe(10);
+      expect(tools.length).toBe(11);
       expect(JSON.stringify(tools)).not.toContain("$schema");
       expect((await call("sieve_batch", { commands: ["echo needle-in-output"], queries: "needle" })).content[0]!.text).toContain("needle-in-output");
       expect((await call("sieve_stats", {})).content[0]!.text).toContain("counts what sieve can see");

@@ -33,7 +33,7 @@ cd packages/mcp && bun test test/hooks.test.ts -t "blocks large"   # one file / 
 Three workspaces:
 
 - `packages/core` (`@agungkes/sieve-core`): code shared by the local server and the Worker. `protocol.ts` is the sync wire contract (zod/mini schemas, limits such as `MAX_PUSH_EVENTS`, `MAX_EVENT_PAYLOAD_BYTES`); `text.ts` (4 KB Markdown/code-aware chunker, async `htmlToMarkdown` built on `htmlparser2`, plain JS that runs the same on Node, Bun and Workers), `search.ts` (FTS query builders, RRF fusion, snippets, `formatHits`), `net.ts` (`isBlockedIp`), `memory.ts` (2 KB recall formatter).
-- `packages/mcp` (`@agungkes/sieve`): local MCP server over stdio with 10 `sieve_*` tools; CLI command `sieve`; also a Claude Code plugin. Runs on Node 24.2+ or Bun; development (tests, scripts, running sources) uses Bun.
+- `packages/mcp` (`@agungkes/sieve`): local MCP server over stdio with 11 `sieve_*` tools; CLI command `sieve`; also a Claude Code plugin. Runs on Node 24.2+ or Bun; development (tests, scripts, running sources) uses Bun.
 - `apps/cloud` (`@sieve/cloud`): Cloudflare Worker (Hono + D1) with the sync API, a stateless remote MCP endpoint (5 tools), and a React console.
 
 ### Local server (`packages/mcp`)

@@ -55,6 +55,7 @@ The plugin does not put `sieve` on `PATH`. Run `npx @agungkes/sieve <command>` f
 | `sieve_batch` | Runs several shell commands, indexes each output and returns the snippets that match your queries. |
 | `sieve_index` | Indexes a URL, a project file or raw text, and returns only its id and size. |
 | `sieve_search` | Searches everything indexed in this project, memories included. |
+| `sieve_forget` | Removes indexed sources from this project's index by id, for content indexed by mistake. |
 | `sieve_remember` | Saves or replaces a note under a key. |
 | `sieve_recall` | Pulls cloud updates, then returns the notes that match a query, or the newest ones. |
 | `sieve_resume` | Returns a 2 KB digest of a recorded session, the previous one by default. |
@@ -93,6 +94,7 @@ Without a network, every tool keeps working on local data and pending events wai
 | `SIEVE_HOME` | Moves indexes and the daemon socket away from `~/.sieve`. |
 | `SIEVE_ENV_ALLOW` | Extra environment variables passed to scripts and commands, for example `GITHUB_TOKEN`. |
 | `SIEVE_HOOKS=off` | Turns off the Claude Code hooks. |
+| `SIEVE_ALLOW_HOSTS` | Hosts the hook lets `curl` and `wget` reach, comma-separated, subdomains included, for example `coda.io,atlassian.net`. |
 | `SIEVE_SESSION=off` | Turns off the session journal. |
 | `SIEVE_SESSION_DAYS` | Days to keep journal events (default 365). |
 | `SIEVE_CLOUD_URL`, `SIEVE_API_KEY`, `SIEVE_PROJECT_ID` | Cloud settings. They take precedence over `sieve login`. |
@@ -101,7 +103,7 @@ Without a network, every tool keeps working on local data and pending events wai
 | `SIEVE_DAEMON_SOCKET` | Moves the daemon socket. |
 | `SIEVE_DAEMON_IDLE_MS` | Idle time before the daemon exits (default 15 minutes). |
 
-In Claude Code, the hook declines a `curl` or `wget` to a public host, and declines once per session a shell command whose last run printed 16 KB or more. Add `# sieve-allow` to a command to let it through.
+In Claude Code, the hook declines a `curl` or `wget` to a public host, and declines once per session a shell command whose last run printed 16 KB or more. Add `# sieve-allow` to a command, or list the host in `SIEVE_ALLOW_HOSTS`, to let it through.
 
 <details><summary>Manual MCP config</summary>
 

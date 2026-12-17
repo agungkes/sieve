@@ -4,6 +4,7 @@ import {
   byteLen,
   type Chunk,
   chunkMarkdown,
+  formatHits,
   ftsQuery,
   fuseRanked,
   type Hit,
@@ -90,7 +91,7 @@ export function search(
   db: Database,
   query: string,
   opts: { sourceIds?: string[]; kinds?: string[]; limit?: number } = {},
-): Hit[] {
+): Array<Hit & { chunkId: number }> {
   const limit = opts.limit ?? 5;
   const candidates = Math.max(20, limit * 4);
   const placeholders = (n: number) => Array(n).fill("?").join(",");
@@ -131,12 +132,47 @@ export function search(
 
   const terms = snippetTerms(query);
   return results.map(({ row, score }) => ({
+    chunkId: row.id,
     sourceId: row.source_id,
     label: row.label,
     heading: row.heading,
     snippet: makeSnippet(row.content, terms),
     score,
   }));
+}
+
+/** Formatted hits for each query; a chunk already shown for an earlier query is replaced by the next best one. */
+export function searchMany(db: Database, queries: string[], opts: { sourceIds?: string[]; limit?: number } = {}): string {
+  const limit = opts.limit ?? 5;
+  const seen = new Set<number>();
+  return queries
+    .map((q) => {
+      const hits = search(db, q, { ...opts, limit: limit + seen.size });
+      const fresh = hits.filter((h) => !seen.has(h.chunkId)).slice(0, limit);
+      const repeated = hits.slice(0, limit).filter((h) => seen.has(h.chunkId)).length;
+      for (const h of fresh) seen.add(h.chunkId);
+      if (!fresh.length && repeated) return `## "${q}": only hits already shown above`;
+      return formatHits(q, fresh) + (repeated ? `\n(${repeated} hits already shown above left out)` : "");
+    })
+    .join("\n\n");
+}
+
+/** Removes indexed sources (the delete trigger keeps FTS in sync). Memories are refused: they live in the memories table and sync. */
+export function forgetSources(db: Database, ids: string[]): { removed: string[]; missing: string[]; memories: string[] } {
+  const result = { removed: [] as string[], missing: [] as string[], memories: [] as string[] };
+  db.transaction(() => {
+    for (const id of ids) {
+      const kind = db.query<{ kind: string }, [string]>("SELECT kind FROM sources WHERE id = ?").get(id)?.kind;
+      if (kind === undefined) result.missing.push(id);
+      else if (kind === "memory") result.memories.push(id);
+      else {
+        db.run("DELETE FROM chunks WHERE source_id = ?", [id]);
+        db.run("DELETE FROM sources WHERE id = ?", [id]);
+        result.removed.push(id);
+      }
+    }
+  })();
+  return result;
 }
 
 export { formatHits, type Hit, SNIPPET_BYTES } from "@agungkes/sieve-core";

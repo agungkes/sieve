@@ -43,6 +43,18 @@ describe("decide", () => {
     expect(bash("echo curl is a tool")).toBeNull();
   });
 
+  test("Bash: SIEVE_ALLOW_HOSTS lets curl to listed hosts and their subdomains through", () => {
+    process.env.SIEVE_ALLOW_HOSTS = " coda.io, *.atlassian.net ";
+    try {
+      expect(bash("curl -s https://coda.io/apis/v1/docs")).toBeNull();
+      expect(bash("curl -s https://acme.atlassian.net/rest/api/3/issue/X-1")).toBeNull();
+      expect(bash("curl -s https://notcoda.io/x")).toContain("SIEVE_ALLOW_HOSTS");
+      expect(bash("curl https://coda.io/a https://example.com/b")).toContain("example.com");
+    } finally {
+      delete process.env.SIEVE_ALLOW_HOSTS;
+    }
+  });
+
   test("other tools and odd payloads pass", () => {
     expect(decide({ tool_name: "mcp__sieve__sieve_execute", tool_input: {} })).toBeNull();
     expect(decide({})).toBeNull();

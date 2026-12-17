@@ -36,7 +36,7 @@ const call = async (name, args) => {
 try {
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(dist, "cli.mjs")], env, cwd: project, stderr: "inherit" }));
   const tools = (await client.listTools()).tools.map((t) => t.name);
-  if (tools.length !== 10) fail(`expected 10 tools, got ${tools.length}`);
+  if (tools.length !== 11) fail(`expected 11 tools, got ${tools.length}`);
   if (!(await call("sieve_execute", { language: "shell", code: "echo shell-ok" })).includes("shell-ok")) fail("shell run");
   const ts = await call("sieve_execute", { language: "typescript", code: 'const t: string = await sdk.workspace.read("notes.md"); console.log("ts-ok", t.length);' });
   if (!ts.includes("ts-ok")) fail(`typescript run: ${ts}`);
