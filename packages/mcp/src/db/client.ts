@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS session_events (
 CREATE INDEX IF NOT EXISTS session_events_session ON session_events(session_id, seq);
 CREATE INDEX IF NOT EXISTS session_events_root ON session_events(root, seq);
 CREATE INDEX IF NOT EXISTS session_events_created ON session_events(created_at);
+-- The PreToolUse steer looks up the last run of a command on every shell call; without this it scans the journal.
+CREATE INDEX IF NOT EXISTS session_events_kind_key ON session_events(kind, key);
 CREATE TABLE IF NOT EXISTS sync_state (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

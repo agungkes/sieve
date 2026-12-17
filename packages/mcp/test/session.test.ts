@@ -2,11 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { byteLen } from "@agungkes/sieve-core";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db/client";
-import { projectDbPath } from "../src/paths";
+import { search } from "../src/db/fts";
+import { projectDbPath, sieveHome } from "../src/paths";
+import { currentIndexPath } from "../src/project";
+import { INLINE_INDEX_BYTES } from "../src/session/deferred";
 import { eventFromHook, type HookPayload, pruneEvents, recordEvent } from "../src/session/events";
 import { redact } from "../src/session/redact";
 import { latestSession, summarizeSession, SUMMARY_BYTES } from "../src/session/summary";
@@ -46,7 +49,7 @@ describe("redact", () => {
 describe("events from hooks", () => {
   const db = openDb(":memory:");
   const base: HookPayload = { session_id: "s1", cwd: "/p" };
-  const map = (p: HookPayload) => eventFromHook(db, { ...base, ...p }, "/p");
+  const map = (p: HookPayload) => eventFromHook({ ...base, ...p }, "/p");
 
   test("records prompts, commands, edits (path only), failures and decisions", () => {
     expect(map({ hook_event_name: "UserPromptSubmit", prompt: "fix the login bug" })).toMatchObject({ kind: "prompt", body: "fix the login bug" });
@@ -158,6 +161,29 @@ describe("hook process and server", () => {
     expect(compacted.hookSpecificOutput.additionalContext).toContain("now: write the docs");
     expect(runHook({ hook_event_name: "SessionStart", session_id: "x", cwd: "/definitely/missing" })).toBe("");
     expect(runHook({ hook_event_name: "PostToolUse" })).toBe("");
+  }, 30_000);
+
+  test("output over 1 MB: the event is recorded at once and a detached process indexes the output", async () => {
+    const cwd = tempDir();
+    runHook({ hook_event_name: "UserPromptSubmit", session_id: "big", cwd, prompt: "run the build" });
+    const stdout = `zebraquux start\n${big(INLINE_INDEX_BYTES + 100_000)}zebraquux end\n`;
+    runHook({ hook_event_name: "PostToolUse", session_id: "big", cwd, tool_name: "Bash", tool_input: { command: "cat build.log" }, tool_response: { stdout, stderr: "" } });
+    const db = openDb(currentIndexPath(cwd)!);
+    try {
+      const id = db.query<{ source_id: string }, []>("SELECT source_id FROM session_events WHERE kind = 'cmd'").get()!.source_id;
+      expect(id).toStartWith("src_");
+      let kind: string | undefined;
+      for (let i = 0; i < 150 && kind !== "session"; i++) {
+        await Bun.sleep(100);
+        kind = db.query<{ kind: string }, [string]>("SELECT kind FROM sources WHERE id = ?").get(id)?.kind;
+      }
+      expect(kind).toBe("session");
+      expect(search(db, "zebraquux end")[0]?.sourceId).toBe(id);
+      await Bun.sleep(200); // the job file is removed right after the last piece
+      expect(existsSync(join(sieveHome(), "pending", `${id}.json`))).toBe(false);
+    } finally {
+      db.close();
+    }
   }, 30_000);
 
   test("sieve tool calls join the Claude session via _meta, and sieve_resume summarizes the previous session", async () => {

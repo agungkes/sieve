@@ -1,6 +1,6 @@
 import type { Database } from "../db/sqlite";
 import { byteLen, truncateBytes } from "@agungkes/sieve-core";
-import { indexContent } from "../db/fts";
+import { sourceIdOf } from "../db/fts";
 import { isSecretFile } from "../sdk/workspace";
 import { redact } from "./redact";
 
@@ -22,6 +22,13 @@ export interface SessionEvent {
   exitCode?: number | null;
   body?: string;
   sourceId?: string | null;
+  /** Output still to index under `sourceId`; not stored. The hook records the event first, then indexes this. */
+  pending?: PendingIndex;
+}
+
+export interface PendingIndex {
+  content: string;
+  label: string;
 }
 
 export function recordEvent(db: Database, e: SessionEvent): void {
@@ -45,12 +52,11 @@ export function recordEvent(db: Database, e: SessionEvent): void {
   );
 }
 
-/** Redacts, then keeps at most 4 KB on the event; longer text is indexed in full so sieve_search can still find it. */
-export function storeBody(db: Database, text: string, label: string): { body: string; sourceId: string | null } {
+/** Redacts, then keeps at most 4 KB on the event; longer text is left pending, to be indexed in full under `sourceId`. */
+export function storeBody(text: string, label: string): Pick<SessionEvent, "body" | "sourceId" | "pending"> {
   const clean = redact(text);
   if (byteLen(clean) <= EVENT_BODY_BYTES) return { body: clean, sourceId: null };
-  const idx = indexContent(db, clean, { label: redact(label), kind: "session" });
-  return { body: truncateBytes(clean, EVENT_BODY_BYTES), sourceId: idx.sourceId };
+  return { body: truncateBytes(clean, EVENT_BODY_BYTES), sourceId: sourceIdOf(clean), pending: { content: clean, label: redact(label) } };
 }
 
 /** Drops events older than `days`, and indexed session output that only they referenced. */
@@ -58,7 +64,7 @@ export function pruneEvents(db: Database, days = sessionDays()): void {
   const cutoff = Date.now() - days * 86_400_000;
   db.transaction(() => {
     db.run("DELETE FROM session_events WHERE created_at < ?", [cutoff]);
-    const stale = "SELECT id FROM sources WHERE kind = 'session' AND created_at < ?";
+    const stale = "SELECT id FROM sources WHERE kind IN ('session', 'pending') AND created_at < ?";
     db.run(`DELETE FROM chunks WHERE source_id IN (${stale})`, [cutoff]);
     db.run(`DELETE FROM sources WHERE id IN (${stale})`, [cutoff]);
   })();
@@ -119,16 +125,17 @@ const isOwnTool = (tool: string) => /^mcp__.+__sieve_[a-z_]+$/.test(tool);
 /**
  * Maps a Claude Code hook payload to a journal event, following context-mode's model: prompts, shell commands,
  * edits (path only), failures and decisions are recorded; successful reads, searches, fetches and MCP calls only
- * when their output is over 4 KB, in which case the output is indexed. `.env` contents are never stored.
+ * when their output is over 4 KB, in which case the output is left `pending` for the caller to index. `.env` contents
+ * are never stored.
  */
-export function eventFromHook(db: Database, p: HookPayload, root: string): SessionEvent | null {
+export function eventFromHook(p: HookPayload, root: string): SessionEvent | null {
   const sessionId = p.session_id;
   if (!sessionId) return null;
   const base = { sessionId, root, agent: "claude-code" as const };
 
   if (p.hook_event_name === "UserPromptSubmit") {
     if (typeof p.prompt !== "string" || !p.prompt.trim()) return null;
-    return { ...base, kind: "prompt", ...storeBody(db, p.prompt, "prompt") };
+    return { ...base, kind: "prompt", ...storeBody(p.prompt, "prompt") };
   }
   if (p.hook_event_name !== "PostToolUse" && p.hook_event_name !== "PostToolUseFailure") return null;
 
@@ -141,12 +148,12 @@ export function eventFromHook(db: Database, p: HookPayload, root: string): Sessi
   if (p.hook_event_name === "PostToolUseFailure") {
     const error = String(p.error ?? responseText(p.tool_response) ?? "");
     const key = SHELL_TOOLS.has(tool) ? `${tool}:${command}` : `${tool}:${path ?? stableJson(input)}`;
-    return { ...base, kind: "toolerr", tool, key: redact(key), path: path ?? null, ok: false, exitCode: exitCodeOf(error), ...storeBody(db, error, `${tool} error`) };
+    return { ...base, kind: "toolerr", tool, key: redact(key), path: path ?? null, ok: false, exitCode: exitCodeOf(error), ...storeBody(error, `${tool} error`) };
   }
 
   if (SHELL_TOOLS.has(tool)) {
     const output = responseText(p.tool_response);
-    return { ...base, kind: "cmd", tool, key: redact(command), exitCode: 0, ...storeBody(db, output, `$ ${command}`) };
+    return { ...base, kind: "cmd", tool, key: redact(command), exitCode: 0, ...storeBody(output, `$ ${command}`) };
   }
   if (EDIT_TOOLS.has(tool)) {
     return path ? { ...base, kind: "edit", tool, key: path, path } : null;
@@ -154,13 +161,13 @@ export function eventFromHook(db: Database, p: HookPayload, root: string): Sessi
   if (tool === "AskUserQuestion") {
     const questions = (input.questions as Array<{ question?: string }> | undefined) ?? [];
     const key = questions.map((q) => q.question ?? "").filter(Boolean).join(" | ");
-    return { ...base, kind: "decision", tool, key: redact(key), ...storeBody(db, responseText(p.tool_response), "decision") };
+    return { ...base, kind: "decision", tool, key: redact(key), ...storeBody(responseText(p.tool_response), "decision") };
   }
   if (path && isSecretFile(path)) return null;
   const output = responseText(p.tool_response);
   if (byteLen(output) <= EVENT_BODY_BYTES) return null;
   const hint = path ?? (input.url as string | undefined) ?? (input.pattern as string | undefined) ?? (input.query as string | undefined) ?? "";
   const label = `${tool}${hint ? `: ${hint}` : ""}`;
-  const idx = indexContent(db, redact(output), { label: redact(label), kind: "session" });
-  return { ...base, kind: "index", tool, key: redact(label), path: path ?? null, sourceId: idx.sourceId };
+  const clean = redact(output);
+  return { ...base, kind: "index", tool, key: redact(label), path: path ?? null, sourceId: sourceIdOf(clean), pending: { content: clean, label: redact(label) } };
 }

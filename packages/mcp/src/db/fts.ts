@@ -22,8 +22,11 @@ export interface IndexResult {
   reused: boolean;
 }
 
+/** Ids are content hashes, so a caller can name a source before it is indexed. */
+export const sourceIdOf = (content: string): string => `src_${sha256(content).slice(0, 12)}`;
+
 export function indexContent(db: Database, content: string, opts: { label: string; kind: string }): IndexResult {
-  const sourceId = `src_${sha256(content).slice(0, 12)}`;
+  const sourceId = sourceIdOf(content);
   const existing = db
     .query<{ label: string; chunk_count: number; bytes: number }, [string]>(
       "SELECT label, chunk_count, bytes FROM sources WHERE id = ?",
@@ -51,6 +54,39 @@ function writeSource(db: Database, id: string, opts: { label: string; kind: stri
     const ins = db.prepare("INSERT INTO chunks (source_id, ord, heading, content) VALUES (?, ?, ?, ?)");
     chunks.forEach((c, i) => ins.run(id, i, c.heading, c.content));
   })();
+}
+
+/** Kind of a source whose chunks are still being written by indexContentInPieces. */
+export const PENDING_KIND = "pending";
+
+/**
+ * indexContent for big content in the background: commits every `piece` chunks and calls `between` before each, so
+ * other writers (hooks wait at most 250 ms for the lock) get in. The source has kind "pending" until the last piece
+ * lands; a rerun after a kill starts that source over.
+ */
+export function indexContentInPieces(db: Database, content: string, opts: { label: string; kind: string }, between: () => void, piece = 64): void {
+  const id = sourceIdOf(content);
+  const kind = db.query<{ kind: string }, [string]>("SELECT kind FROM sources WHERE id = ?").get(id)?.kind;
+  if (kind !== undefined && kind !== PENDING_KIND) return;
+  const chunks = chunkMarkdown(content);
+  db.transaction(() => {
+    db.run("DELETE FROM chunks WHERE source_id = ?", [id]);
+    db.run("DELETE FROM sources WHERE id = ?", [id]);
+    db.run("INSERT INTO sources (id, label, kind, bytes, chunk_count, created_at) VALUES (?, ?, ?, ?, ?, ?)", [
+      id,
+      opts.label,
+      PENDING_KIND,
+      byteLen(content),
+      chunks.length,
+      Date.now(),
+    ]);
+  })();
+  const ins = db.prepare("INSERT INTO chunks (source_id, ord, heading, content) VALUES (?, ?, ?, ?)");
+  for (let i = 0; i < chunks.length; i += piece) {
+    between();
+    db.transaction(() => chunks.slice(i, i + piece).forEach((c, j) => ins.run(id, i + j, c.heading, c.content)))();
+  }
+  db.run("UPDATE sources SET kind = ? WHERE id = ?", [opts.kind, id]);
 }
 
 /** Re-chunks `content` under a fixed id, dropping the previous chunks (the delete trigger keeps FTS in sync). */
