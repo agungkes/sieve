@@ -8,7 +8,7 @@ import { type ClientHello, connectSocket, type DaemonReply, readFirstLine, write
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { byteLen, chunkMarkdown, formatMemories, htmlToMarkdown, isBlockedIp, MAX_CHUNK_BYTES, RECALL_MAX_BYTES, SNIPPET_BYTES } from "@agungkes/sieve-core";
+import { byteLen, chunkMarkdown, formatMemories, htmlToMarkdown, isBlockedIp, makeSnippet, MAX_CHUNK_BYTES, RECALL_MAX_BYTES, SNIPPET_BYTES, snippetTerms } from "@agungkes/sieve-core";
 import { getStats, openDb, recordSavings } from "../src/db/client";
 import { forgetSources, indexContent, search, searchMany } from "../src/db/fts";
 import { memoryId, recallMemories, upsertMemory } from "../src/db/memory";
@@ -107,6 +107,17 @@ describe("fts", () => {
     expect(forgetSources(db, [junk.sourceId, mem, "src_nope"])).toEqual({ removed: [junk.sourceId], missing: ["src_nope"], memories: [mem] });
     expect(search(db, "forgetme")).toHaveLength(0);
     expect(search(db, "keepme")).toHaveLength(1);
+  });
+
+  test("snippets stay on the match with length-changing case and astral characters", () => {
+    expect(makeSnippet("İ".repeat(300) + " needle tail", snippetTerms("needle"))).toContain("needle");
+    expect(makeSnippet("İ".repeat(300) + " NEEDLE tail", snippetTerms("needle"))).toContain("NEEDLE");
+    // A query holding İ: lowercasing it first would turn it into i + U+0307, which no longer matches the text.
+    expect(makeSnippet("x".repeat(300) + " İstanbul tail", snippetTerms("İstanbul"))).toStartWith("...x");
+    const astral = makeSnippet("𐐨".repeat(150) + " needle", snippetTerms("needle"));
+    expect(astral).toStartWith("...𐐨");
+    expect(astral.isWellFormed()).toBe(true);
+    expect(makeSnippet("a.b (x) needle", snippetTerms("a.b (x)"))).toStartWith("a.b (x)");
   });
 
   test("snippets are capped", () => {
