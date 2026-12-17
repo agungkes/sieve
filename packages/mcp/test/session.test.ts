@@ -210,6 +210,8 @@ describe("hook process and server", () => {
       expect(resume).toContain("db/slow-query");
       const one = ((await client.callTool({ name: "sieve_resume", arguments: { seq: 1 } })) as { content: Array<{ text: string }> }).content[0]!.text;
       expect(one).toContain("investigate the slow query");
+      const byPrefix = ((await client.callTool({ name: "sieve_resume", arguments: { session: "claude-1" } })) as { content: Array<{ text: string }> }).content[0]!.text;
+      expect(byPrefix).toContain("investigate the slow query");
     } finally {
       await client.close();
     }

@@ -427,7 +427,10 @@ export function createSieveServer(project: Project): McpServer {
       else {
         target =
           db
-            .query<{ session_id: string }, [string]>("SELECT session_id FROM session_events WHERE session_id LIKE ? || '%' ORDER BY seq DESC LIMIT 1")
+            // A range instead of LIKE, so the lookup uses the session index instead of scanning the journal.
+            .query<{ session_id: string }, [string]>(
+              "SELECT session_id FROM session_events WHERE session_id >= ?1 AND session_id < ?1 || char(1114111) ORDER BY seq DESC LIMIT 1",
+            )
             .get(args.session)?.session_id ?? null;
       }
       const summary = target ? summarizeSession(db, target) : null;
