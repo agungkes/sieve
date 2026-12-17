@@ -25,6 +25,8 @@ The plugin is the recommended way. It is listed in the [agungkes/sieve-plugins](
 
 Start a new session afterwards. The plugin runs `node`, so Node 24.2 or newer must be on `PATH`. It brings the MCP server, the hooks and the agent rules, so you do not run `sieve setup` for Claude Code.
 
+Claude Code does not auto-update plugins from third-party marketplaces unless you turn it on. To get new versions at startup, open `/plugin`, go to Marketplaces, select `sieve-plugins` and enable auto-update.
+
 ### Cursor, Gemini CLI, or Claude Code without the plugin
 
 ```sh
@@ -136,7 +138,7 @@ Cursor and Gemini CLI take the same command and arguments. Cursor also needs `"e
 
 ## Updating and uninstalling
 
-Plugin: update or remove it with `/plugin` (or `claude plugin update sieve@sieve-plugins`).
+Plugin: update or remove it with `/plugin` (or `claude plugin update sieve@sieve-plugins`), or enable auto-update for the `sieve-plugins` marketplace in `/plugin` so Claude Code updates it at startup. Start a new session after an update; the background daemon restarts on its own when the version changes.
 
 CLI install:
 
