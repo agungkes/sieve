@@ -25,6 +25,8 @@ The plugin is the recommended way. It is listed in the [agungkes/sieve-plugins](
 
 Start a new session afterwards. The plugin runs `node`, so Node 24.2 or newer must be on `PATH`. It brings the MCP server, the hooks and the agent rules, so you do not run `sieve setup` for Claude Code.
 
+Claude Code does not auto-update plugins from third-party marketplaces unless you turn it on. To get new versions at startup, open `/plugin`, go to Marketplaces, select `sieve-plugins` and enable auto-update.
+
 ### Cursor, Gemini CLI, or Claude Code without the plugin
 
 ```sh
@@ -55,6 +57,7 @@ The plugin does not put `sieve` on `PATH`. Run `npx @agungkes/sieve <command>` f
 | `sieve_batch` | Runs several shell commands, indexes each output and returns the snippets that match your queries. |
 | `sieve_index` | Indexes a URL, a project file or raw text, and returns only its id and size. |
 | `sieve_search` | Searches everything indexed in this project, memories included. |
+| `sieve_forget` | Removes indexed sources from this project's index by id, for content indexed by mistake. |
 | `sieve_remember` | Saves or replaces a note under a key. |
 | `sieve_recall` | Pulls cloud updates, then returns the notes that match a query, or the newest ones. |
 | `sieve_resume` | Returns a 2 KB digest of a recorded session, the previous one by default. |
@@ -93,6 +96,7 @@ Without a network, every tool keeps working on local data and pending events wai
 | `SIEVE_HOME` | Moves indexes and the daemon socket away from `~/.sieve`. |
 | `SIEVE_ENV_ALLOW` | Extra environment variables passed to scripts and commands, for example `GITHUB_TOKEN`. |
 | `SIEVE_HOOKS=off` | Turns off the Claude Code hooks. |
+| `SIEVE_ALLOW_HOSTS` | Hosts the hook lets `curl` and `wget` reach, comma-separated, subdomains included, for example `coda.io,atlassian.net`. |
 | `SIEVE_SESSION=off` | Turns off the session journal. |
 | `SIEVE_SESSION_DAYS` | Days to keep journal events (default 365). |
 | `SIEVE_CLOUD_URL`, `SIEVE_API_KEY`, `SIEVE_PROJECT_ID` | Cloud settings. They take precedence over `sieve login`. |
@@ -101,7 +105,7 @@ Without a network, every tool keeps working on local data and pending events wai
 | `SIEVE_DAEMON_SOCKET` | Moves the daemon socket. |
 | `SIEVE_DAEMON_IDLE_MS` | Idle time before the daemon exits (default 15 minutes). |
 
-In Claude Code, the hook declines a `curl` or `wget` to a public host, and declines once per session a shell command whose last run printed 16 KB or more. Add `# sieve-allow` to a command to let it through.
+In Claude Code, the hook declines a `curl` or `wget` to a public host, and declines once per session a shell command whose last run printed 16 KB or more. Add `# sieve-allow` to a command, or list the host in `SIEVE_ALLOW_HOSTS`, to let it through.
 
 <details><summary>Manual MCP config</summary>
 
@@ -134,7 +138,7 @@ Cursor and Gemini CLI take the same command and arguments. Cursor also needs `"e
 
 ## Updating and uninstalling
 
-Plugin: update or remove it with `/plugin` (or `claude plugin update sieve@sieve-plugins`).
+Plugin: update or remove it with `/plugin` (or `claude plugin update sieve@sieve-plugins`), or enable auto-update for the `sieve-plugins` marketplace in `/plugin` so Claude Code updates it at startup. Start a new session after an update; the background daemon restarts on its own when the version changes.
 
 CLI install:
 

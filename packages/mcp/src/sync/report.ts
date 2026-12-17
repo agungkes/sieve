@@ -46,7 +46,8 @@ function sessionsAfter(db: Database, seq: number): Array<SessionReport & { lastS
     .query<{ session_id: string; agent: string; started_at: number; ended_at: number; events: number; last_seq: number }, [number, number]>(
       `SELECT session_id, min(agent) AS agent, min(created_at) AS started_at, max(created_at) AS ended_at,
               count(*) AS events, max(seq) AS last_seq
-       FROM session_events GROUP BY session_id HAVING max(seq) > ? ORDER BY last_seq LIMIT ?`,
+       FROM session_events WHERE session_id IN (SELECT session_id FROM session_events WHERE seq > ?)
+       GROUP BY session_id ORDER BY last_seq LIMIT ?`,
     )
     .all(seq, MAX_REPORT_SESSIONS);
   return rows.map((r) => ({

@@ -22,9 +22,9 @@ interface EventRow {
 /** Most recent session recorded for this checkout, optionally skipping one (the caller's own). */
 export function latestSession(db: Database, root: string, exclude?: string): string | null {
   const row = db
+    // The newest row of another session names the session with the highest max(seq), without grouping the whole journal.
     .query<{ session_id: string }, [string, string]>(
-      `SELECT session_id FROM session_events WHERE root = ? AND session_id != ?
-       GROUP BY session_id ORDER BY max(seq) DESC LIMIT 1`,
+      "SELECT session_id FROM session_events WHERE root = ? AND session_id != ? ORDER BY seq DESC LIMIT 1",
     )
     .get(root, exclude ?? "");
   return row?.session_id ?? null;

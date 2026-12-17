@@ -9,7 +9,7 @@ import { describeEvent, latestSession, summarizeSession } from "./session/summar
 import { runUpgrade } from "./setup/upgrade";
 import { getStats, recordSandbox, recordSavings } from "./db/client";
 import { FOLD_MIN_BYTES, foldIsWorthIt, foldOutput } from "./fold";
-import { formatHits, indexContent, readSource, search } from "./db/fts";
+import { forgetSources, formatHits, indexContent, readSource, search, searchMany } from "./db/fts";
 import { recallMemories, upsertMemory } from "./db/memory";
 import { discover } from "./registry/capabilities";
 import { safeFetch } from "./sandbox/net-guard";
@@ -35,7 +35,19 @@ export function executionLabel(language: string, code: string, intent?: string):
 }
 
 const INLINE_LIMIT = 4096;
-const ERROR_LINE = /\b(error|errors|fail|failed|failure|exception|panic|fatal|traceback|denied|not found)\b/i;
+// Plain \b would also match file names such as test-failed-1.png or error-context.md.
+const ERROR_LINE = /(?<![\w./\\-])(error|errors|fail|failed|failure|exception|panic|fatal|traceback|denied|not found)(?![\w/\\-])/i;
+// Final counts of common test runners: Playwright, jest/vitest, bun, mocha, pytest, cargo, go.
+const SUMMARY_LINE = [
+  /^\s*\d+ (passed|failed|flaky|skipped|did not run|interrupted)\b/,
+  /^\s*(Tests?|Test Suites|Test Files|Snapshots):\s+\d/,
+  /^\s*\d+ (pass|fail|skip|todo)$/,
+  /^\s*Ran \d+ tests? across/,
+  /^\s*\d+ (passing|failing|pending)\b/,
+  /^=+ .*\b\d+ (passed|failed|errors?)\b.*=+$/,
+  /^test result: /,
+  /^(FAIL|ok)\s+\S+\s+[\d.]+s$/,
+];
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
@@ -49,7 +61,25 @@ function tool<A>(fn: (args: A) => Promise<string> | string) {
   };
 }
 
-function headTailSummary(output: string): string {
+/** Merges lines that differ only in paths and numbers into the first one plus a count. */
+function mergeSimilar(lines: string[], max: number): string[] {
+  const groups = new Map<string, { line: string; n: number }>();
+  for (const line of lines) {
+    const shape = line.replace(/\S*[\\/]\S*/g, "<path>").replace(/\d+/g, "#").trim();
+    const group = groups.get(shape);
+    if (group) group.n++;
+    else groups.set(shape, { line, n: 1 });
+  }
+  return [...groups.values()].slice(0, max).map((g) => truncateBytes(g.line, 200) + (g.n > 1 ? ` (x${g.n})` : ""));
+}
+
+/** The last test-runner summary lines ("5 failed", "Tests: 2 failed, 9 passed", ...), at most 12. */
+export function summaryLines(output: string): string[] {
+  const lines = output.split("\n").map((l) => l.trimEnd()).filter((l) => SUMMARY_LINE.some((p) => p.test(l)));
+  return [...new Set(lines)].slice(-12).map((l) => truncateBytes(l, 200));
+}
+
+export function headTailSummary(output: string): string {
   const lines = output.split("\n");
   const take = (from: string[], budget: number) => {
     const picked: string[] = [];
@@ -62,7 +92,7 @@ function headTailSummary(output: string): string {
   };
   const head = take(lines, 1200);
   const tail = take([...lines].reverse(), 1200).reverse();
-  const errors = [...new Set(lines.filter((l) => ERROR_LINE.test(l)))].slice(0, 10).map((l) => truncateBytes(l, 200));
+  const errors = mergeSimilar(lines.filter((l) => ERROR_LINE.test(l)), 10);
   const parts = [`--- head ---\n${head.join("\n")}`, `--- tail ---\n${tail.join("\n")}`];
   if (errors.length) parts.push(`--- error-like lines (${errors.length}) ---\n${errors.join("\n")}`);
   return parts.join("\n");
@@ -98,9 +128,12 @@ export function createSieveServer(project: Project): McpServer {
     const useFolded = !hits.length && worthIt;
     const body = hits.length ? formatHits(intent!, hits) : headTailSummary(useFolded ? folded.text : output);
     const note = useFolded ? ` Digest below is of the folded output (${folded.notes.join(", ")}).` : "";
+    // Intent hits and head/tail can both miss the final "5 failed" line, which is what the caller needs most.
+    const summary = summaryLines(output).filter((l) => !body.includes(l));
+    const summaryPart = summary.length ? `\n--- summary ---\n${summary.join("\n")}` : "";
     return sendTracked(
       raw,
-      `Output: ${raw} bytes, indexed as ${idx.sourceId} (${idx.chunks} chunks).${note}\n${body}\n\n` +
+      `Output: ${raw} bytes, indexed as ${idx.sourceId} (${idx.chunks} chunks).${note}\n${body}${summaryPart}\n\n` +
         `Dig deeper: sieve_search({ queries: [...], source_id: "${idx.sourceId}" })`,
     );
   }
@@ -129,6 +162,7 @@ export function createSieveServer(project: Project): McpServer {
     sieve_batch: (a) => a.commands.join("; "),
     sieve_index: (a) => a.url ?? a.path ?? a.label ?? "text",
     sieve_search: (a) => toQueries(a.queries).join(" | "),
+    sieve_forget: (a) => toQueries(a.source_ids).join(" "),
     sieve_stats: () => "",
     sieve_remember: (a) => a.key,
     sieve_recall: (a) => a.query ?? "(recent)",
@@ -216,9 +250,8 @@ export function createSieveServer(project: Project): McpServer {
         }
         status.push(line);
       }
-      const sections = queries.map((q) => formatHits(q, search(db, q, { sourceIds })));
-      if (!queries.length) sections.push("No queries given. Use sieve_search with the source ids above.");
-      return sendTracked(raw, [...status, "", ...sections].join("\n"));
+      const hits = queries.length ? searchMany(db, queries, { sourceIds }) : "No queries given. Use sieve_search with the source ids above.";
+      return sendTracked(raw, [...status, "", hits].join("\n"));
     }),
   );
 
@@ -300,8 +333,26 @@ export function createSieveServer(project: Project): McpServer {
       const queries = toQueries(args.queries);
       if (!queries.length) throw new Error("Pass queries (a string or a list of strings)");
       const sourceIds = source_id ? [source_id] : undefined;
-      const out = queries.map((q) => formatHits(q, search(db, q, { sourceIds, limit }))).join("\n\n");
-      return sendTracked(0, out);
+      return sendTracked(0, searchMany(db, queries, { sourceIds, limit }));
+    }),
+  );
+
+  server.registerTool(
+    "sieve_forget",
+    {
+      description:
+        "Remove indexed sources (command output, files, pages, text) from this project's index by source_id, e.g. something indexed by mistake. Memories are kept; copies already shared to the cloud stay there.",
+      inputSchema: z.object({ source_ids: queryInput.describe("One source_id or a list") }),
+    },
+    tool((args: { source_ids: string | string[] }) => {
+      const ids = toQueries(args.source_ids);
+      if (!ids.length) throw new Error("Pass source_ids (a string or a list of strings)");
+      const { removed, missing, memories } = forgetSources(db, ids);
+      const parts: string[] = [];
+      if (removed.length) parts.push(`Removed ${removed.join(", ")}.`);
+      if (missing.length) parts.push(`Not in the index: ${missing.join(", ")}.`);
+      if (memories.length) parts.push(`Kept ${memories.join(", ")}: memories are not removed by sieve_forget.`);
+      return parts.join(" ");
     }),
   );
 
@@ -376,7 +427,10 @@ export function createSieveServer(project: Project): McpServer {
       else {
         target =
           db
-            .query<{ session_id: string }, [string]>("SELECT session_id FROM session_events WHERE session_id LIKE ? || '%' ORDER BY seq DESC LIMIT 1")
+            // A range instead of LIKE, so the lookup uses the session index instead of scanning the journal.
+            .query<{ session_id: string }, [string]>(
+              "SELECT session_id FROM session_events WHERE session_id >= ?1 AND session_id < ?1 || char(1114111) ORDER BY seq DESC LIMIT 1",
+            )
             .get(args.session)?.session_id ?? null;
       }
       const summary = target ? summarizeSession(db, target) : null;

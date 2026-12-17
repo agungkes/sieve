@@ -10,6 +10,7 @@ import { openDb } from "../src/db/client";
 import { sieveHome } from "../src/paths";
 import { currentIndexPath, registerRoot } from "../src/project";
 import { RULES_TEMPLATE, readStdin } from "../src/runtime";
+import { INDEX_PENDING_FLAG, indexSessionOutput, resumePendingIndex, runPendingIndex } from "../src/session/deferred";
 import { eventFromHook, type HookPayload, pruneEvents, recordEvent } from "../src/session/events";
 import { latestSession, summarizeSession } from "../src/session/summary";
 
@@ -36,6 +37,7 @@ function journal(p: HookPayload): string | null {
     registerRoot(root, dirname(path));
     if (p.hook_event_name === "SessionStart") {
       pruneEvents(db);
+      resumePendingIndex();
       const current = p.session_id ?? "";
       const continuing = p.source === "compact" || p.source === "resume";
       const target = continuing ? current : latestSession(db, root, current);
@@ -46,8 +48,11 @@ function journal(p: HookPayload): string | null {
         : "sieve: your previous session in this folder (recorded automatically; sieve_resume shows more)";
       return `${intro}\n${summary}`;
     }
-    const event = eventFromHook(db, p, root);
-    if (event) recordEvent(db, event);
+    const event = eventFromHook(p, root);
+    if (!event) return null;
+    // The event first: indexing a big output takes seconds, and a hook killed then must not lose the event too.
+    recordEvent(db, event);
+    if (event.pending) indexSessionOutput(db, root, event.pending);
     return null;
   } finally {
     db.close();
@@ -56,7 +61,9 @@ function journal(p: HookPayload): string | null {
 
 if (import.meta.main) {
   try {
-    if (process.env.SIEVE_HOOKS !== "off" && process.env.SIEVE_SESSION !== "off") {
+    const flag = process.argv.indexOf(INDEX_PENDING_FLAG);
+    if (flag >= 0) runPendingIndex(process.argv[flag + 1]);
+    else if (process.env.SIEVE_HOOKS !== "off" && process.env.SIEVE_SESSION !== "off") {
       const rules = process.argv.includes("--rules") ? readFileSync(RULES_TEMPLATE, "utf8").trim() : undefined;
       const out = handle(JSON.parse(await readStdin()) as HookPayload, rules);
       if (out) console.log(out);

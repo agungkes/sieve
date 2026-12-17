@@ -9,7 +9,7 @@ sieve is a local MCP server for Node.js and Bun. It keeps the model's tool list 
 - Code mode. Instead of one MCP tool per API endpoint, the model calls `sieve_discover` to read the TypeScript signatures it needs, then writes one script for `sieve_execute`. The script gets a typed `sdk` object (HTTP, REST/OpenAPI clients, GitHub, project files, git), so it can call several APIs, loop and filter in a single turn and print only the result.
 - Memory. `sieve_remember` stores notes by key in the same SQLite file; `sieve_recall` finds them again. With cloud sync configured, notes sync between machines through a background outbox, and the server keeps working offline.
 - Output sieve. Any output over 4 KB is chunked, stored in a SQLite FTS5 index under `~/.sieve/projects/`, and replaced by a short digest. The model pulls back what it needs with `sieve_search`.
-- Output folding. Before the digest, output from 1 KB up is folded without an LLM: passing tests, install and build progress, library stack frames and repeated lines become one counted line each, `file:line:` matches are grouped by file, and JSON over 8 KB keeps every key but only the first 3 and last item of arrays over 20 items. Failing tests, errors and summary lines stay as printed. A fold is used only when it removes at least 768 bytes and 10%; it ends with a label naming what was folded and the source id of the full output.
+- Output folding. Before the digest, output from 1 KB up is folded without an LLM: passing tests, install and build progress, library stack frames and repeated lines become one counted line each, Playwright attachment blocks become one line with their path, `file:line:` matches are grouped by file, and JSON over 8 KB keeps every key but only the first 3 and last item of arrays over 20 items. Failing tests, errors and summary lines stay as printed. A fold is used only when it removes at least 768 bytes and 10%; it ends with a label naming what was folded and the source id of the full output.
 
 Everything runs locally and deterministically: chunking, HTML to Markdown, summaries and ranking involve no LLM calls.
 
@@ -17,7 +17,7 @@ The npm package ships bundles in `dist/` (`cli.mjs`, both hooks and the script `
 
 ## stdio or HTTP
 
-- stdio (this package, the plugin and `sieve setup`). Each MCP client session starts `sieve`, which is a thin proxy to one shared daemon per machine. All ten tools, local files and shell.
+- stdio (this package, the plugin and `sieve setup`). Each MCP client session starts `sieve`, which is a thin proxy to one shared daemon per machine. All eleven tools, local files and shell.
 - HTTP (remote). Point the client at the `/mcp` endpoint of the deployed `apps/cloud` Worker (`sieve setup --mode remote --cloud-url URL` writes that config). Memory, search and indexing straight from D1, nothing to install; no shell or file tools. See `apps/cloud/README.md`.
 
 ## Tool reference
@@ -28,7 +28,8 @@ The npm package ships bundles in `dist/` (`cli.mjs`, both hooks and the script `
 | `sieve_execute` | `{ language, code, intent?, timeout_ms? }` | Runs TypeScript/JavaScript with `sdk` pre-imported, Python (standard library only, no `sdk`), or a shell command. Default timeout 30 s. Output over 4 KB is indexed; `intent` picks the chunks to return, otherwise you get head, tail and error-like lines. |
 | `sieve_batch` | `{ commands, queries? }` | Runs shell commands in order, indexes each output, searches all of them with `queries`, and returns one status line per command plus the matching snippets. |
 | `sieve_index` | `{ url? \| path? \| text?, label?, share_to_cloud? }` | Indexes a URL, a project file or raw text. Returns `source_id`, chunk count and byte size only. `share_to_cloud` also queues the chunks for sync. |
-| `sieve_search` | `{ queries, source_id?, limit? }` | Dual FTS5 search with Reciprocal Rank Fusion. 5 hits per query by default, snippets capped at 800 bytes. |
+| `sieve_search` | `{ queries, source_id?, limit? }` | Dual FTS5 search with Reciprocal Rank Fusion. 5 hits per query by default, snippets capped at 800 bytes. With several queries, a chunk already returned for an earlier query is replaced by the next best hit. |
+| `sieve_forget` | `{ source_ids }` | Removes indexed sources (output, files, pages, text) from the local index. Memories are kept, and copies shared to the cloud stay there. |
 | `sieve_stats` | `{}` | What sieve kept out of the context, in bytes and estimated tokens (bytes / 4): large tool output it indexed instead of returning (intercepted vs sent), and code mode (bytes `sieve_execute` scripts read through `sdk` vs bytes they printed). The total is measured against what would have reached the context without sieve. It cannot see data a script reads without the sdk (`node:fs`, `Bun.file`, Python, shell), nor savings from the smaller tool list. Tokens measure context size, not money: with prompt caching, repeated input costs a fraction of the normal price. Plus one cloud sync status line. |
 | `sieve_remember` | `{ key, content, tags?, scope? }` | Saves or replaces the note under `key`. `scope` is `"cloud"` by default when `SIEVE_CLOUD_URL` is set, otherwise `"local"`. Cloud notes go to the sync outbox. |
 | `sieve_upgrade` | `{ mode?, pull?, purge_data? }` | Brings every sieve integration on the machine up to date with the running version and reports whether a newer sieve is available; `mode: "uninstall"` removes them. See "Upgrade and uninstall". |
@@ -94,7 +95,7 @@ Either way the MCP configs that `setup` writes call the runtime that ran setup (
 |---|---|
 | Runtime | Node (24.2 or newer) or Bun (1.2 or newer) version, SQLite FTS5 with the trigram tokenizer |
 | Daemon | running or startable, socket directory permissions, stale build |
-| Local session | starts a real session through the daemon, lists the 10 tools, calls `sieve_stats`, reports the cloud sync line |
+| Local session | starts a real session through the daemon, lists the 11 tools, calls `sieve_stats`, reports the cloud sync line |
 | Project | where the index lives and what is in it, old in-repo indexes waiting to move or left over, sync events rejected or waiting in the outbox |
 | Each agent, project and user scope | config parses (or the Claude Code plugin is enabled), the runtime binary and sieve entry exist and belong to this checkout, referenced env vars are set, Cursor has `SIEVE_ROOT`, remote `/mcp` answers with your key, cloud sync accepts your key, rules are present and current |
 | Claude Code hook | runs the configured hook command on a large and a small file and checks it denies only the large one; warns if `SIEVE_HOOKS=off` or the hook exists without a sieve server |
@@ -181,7 +182,7 @@ The hook (`hooks/pre-tool-use.ts`, shipped as `dist/hooks/pre-tool-use.mjs`, abo
 |---|---|---|
 | `Read` | the file is over 16 KB and neither `offset` nor `limit` is set | images, PDFs, notebooks, small files, ranged reads |
 | `WebFetch` | always | |
-| `Bash` | `curl`/`wget` to a public host | localhost and private IPs, `-o`/`-O`/`> file` downloads, `-I`, commands containing `# sieve-allow` |
+| `Bash` | `curl`/`wget` to a public host | localhost and private IPs, hosts in `SIEVE_ALLOW_HOSTS` (comma-separated, subdomains included), `-o`/`-O`/`> file` downloads, `-I`, commands containing `# sieve-allow` |
 | `Bash` | the session journal shows the same command printed 16 KB or more the last time it ran in this project | the second attempt in the same session, commands whose last run was smaller, `# sieve-allow`, `SIEVE_SESSION=off` |
 
 The journal check declines once per session and suggests `sieve_execute` with an `intent`; the decline is recorded, so sending the command again runs it. It never creates an index for a folder sieve has not seen.
@@ -203,7 +204,7 @@ It fails open: bad input, any error, or `SIEVE_HOOKS=off` lets the call through.
 sieve keeps a journal of each session in the project's index, so a new session (or the same session after Claude Code compacts its context) can pick up where the last one stopped. The design follows context-mode's, with a few deliberate differences.
 
 - What is recorded: prompts, shell commands with their output, edited file paths (never contents), failed tool calls with their error, `AskUserQuestion` decisions, and sieve's own tool calls (memories get their own kind). Successful reads, searches, web fetches and other MCP calls are recorded only when their output is over 4 KB, and then the output is indexed so `sieve_search` can find it.
-- Size and secrets: every body is capped at 4 KB; anything longer is indexed in full and the event keeps a `source_id`. Before anything is stored, credentials are masked (provider tokens such as `sk-...`, `ghp_...`, `AKIA...`, `xox...`, JWTs, `Bearer` values, `KEY=value` / `password: value` pairs, URL credentials, private keys) and email addresses become `[email]`. `.env` contents are never stored.
+- Size and secrets: every body is capped at 4 KB; anything longer is indexed in full and the event keeps a `source_id`. The event is written before the output is indexed, so a hook killed while indexing keeps it. Output over 1 MB is indexed after the hook has exited, by a detached `session.mjs --index-pending` process: the hook writes a job file to `~/.sieve/pending/`, and the indexer commits 64 chunks at a time with a short pause so other hooks still get the write lock (the source has kind `pending` until the last piece). A job whose indexer died is picked up again by the next indexer or on `SessionStart` after 10 minutes. Before anything is stored, credentials are masked (provider tokens such as `sk-...`, `ghp_...`, `AKIA...`, `xox...`, JWTs, `Bearer` values, `KEY=value` / `password: value` pairs, URL credentials, private keys) and email addresses become `[email]`. `.env` contents are never stored.
 - Where: the `session_events` table in `~/.sieve/projects/<id>/index.db`, keyed by Claude Code's session id and the checkout folder. Events older than 365 days are pruned (`SIEVE_SESSION_DAYS`); memories are not affected.
 - Claude Code: `setup` installs `hooks/session.ts` (`dist/hooks/session.mjs` in the npm package) on `PostToolUse`, `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart` (the "Session journal" component, on by default for local mode). On `SessionStart` it injects a digest of the previous session in this folder; after a compaction or resume it injects the state of the current session. sieve's own tool calls carry Claude's session id (Claude Code sends it in the request `_meta`), so they land in the same session. The hook writes SQLite directly, waits at most 250 ms for the lock, never blocks the agent, and logs failures to `~/.sieve/hook-errors.log`. `SIEVE_SESSION=off` turns it off.
 - Other clients (Cursor, Gemini CLI): sieve records its own tool calls, one session per connection, and `sieve_resume` returns the digest. The agent rules tell agents to call it at the start of a session.
@@ -303,8 +304,9 @@ src/
   setup/probe.ts         live checks: local session, remote /mcp, sync API key
   setup/files.ts         JSON merge that refuses invalid files, marked-block upsert and removal
   setup/upgrade.ts       sieve_upgrade / `upgrade`: refresh or uninstall integrations, code status and pull
-  server.ts              createSieveServer(project): the ten tools, journaling of sieve's own calls
+  server.ts              createSieveServer(project): the eleven tools, journaling of sieve's own calls
   session/events.ts      hook payload -> journal event, 4 KB bodies, pruning
+  session/deferred.ts    indexing of session output over 1 MB in a detached process, job files in ~/.sieve/pending
   session/redact.ts      credential and email masking before anything is stored
   session/summary.ts     deterministic 2 KB session digest, sieve_resume, previous-session lookup
   session/steer.ts       one-time decline of shell commands whose journaled output was large

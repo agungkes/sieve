@@ -31,6 +31,15 @@ function isLocalHost(host: string): boolean {
   return /^[\d.]+$|:/.test(h) && isBlockedIp(h);
 }
 
+/** SIEVE_ALLOW_HOSTS: comma-separated hosts; an entry also covers its subdomains ("atlassian.net", "*.atlassian.net"). */
+function isAllowedHost(host: string): boolean {
+  const h = host.toLowerCase();
+  return (process.env.SIEVE_ALLOW_HOSTS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase().replace(/^\*?\./, ""))
+    .some((e) => e && (h === e || h.endsWith(`.${e}`)));
+}
+
 function readReason(input: Record<string, unknown>, cwd: string): string | null {
   const path = input.file_path;
   if (typeof path !== "string" || input.offset != null || input.limit != null || NON_TEXT.test(path)) return null;
@@ -60,7 +69,8 @@ function bashReason(input: Record<string, unknown>): string | null {
   if (!/\b(curl|wget)\b/.test(command) || WRITES_TO_FILE.test(command)) return null;
   const external = (command.match(/https?:\/\/[^\s'"`)]+/g) ?? []).filter((raw) => {
     try {
-      return !isLocalHost(new URL(raw).hostname);
+      const host = new URL(raw).hostname;
+      return !isLocalHost(host) && !isAllowedHost(host);
     } catch {
       return false;
     }
@@ -69,7 +79,8 @@ function bashReason(input: Record<string, unknown>): string | null {
   return (
     `Raw curl/wget output lands in the context. Use sieve_execute with sdk.http.fetchJson / fetchText and filter ` +
     `inside the script, or sieve_index({ url: ${JSON.stringify(external[0])} }) for pages. ` +
-    `Saving to a file (-o) is allowed; append "${ALLOW_MARKER}" to the command to bypass this check.`
+    `Saving to a file (-o) is allowed; append "${ALLOW_MARKER}" to the command to bypass this check, ` +
+    `or list the host in SIEVE_ALLOW_HOSTS.`
   );
 }
 

@@ -27,18 +27,21 @@ export function trigramQuery(q: string): string | null {
   return terms.length ? terms.map(quote).join(" OR ") : null;
 }
 
-/** Lowercased terms used to center snippets: every word plus the full query. */
+/** Terms used to center snippets: every word plus the full query, as typed (makeSnippet matches case-insensitively). */
 export const snippetTerms = (query: string): string[] =>
-  [...(query.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []), query.trim().toLowerCase()].filter(Boolean);
+  [...(query.match(/[\p{L}\p{N}_]+/gu) ?? []), query.trim()].filter(Boolean);
+
+const escapeRegExp = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function makeSnippet(content: string, terms: string[]): string {
-  const lower = content.toLowerCase();
-  const positions = terms.map((t) => lower.indexOf(t)).filter((p) => p >= 0);
+  // Match in the original string: toLowerCase() can change its length (İ becomes i + U+0307) and shift every offset.
+  const positions = terms.map((t) => content.search(new RegExp(escapeRegExp(t), "iu"))).filter((p) => p >= 0);
   const first = positions.length ? Math.min(...positions) : 0;
   let start = Math.max(0, first - 200);
   if (start > 0) {
     const lineStart = content.lastIndexOf("\n", first);
     if (lineStart >= start) start = lineStart + 1;
+    else if (/[\uDC00-\uDFFF]/.test(content[start]!)) start++; // never begin inside a surrogate pair
   }
   const prefix = start > 0 ? "..." : "";
   return prefix + truncateBytes(content.slice(start), SNIPPET_BYTES - prefix.length);

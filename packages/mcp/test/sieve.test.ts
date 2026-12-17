@@ -8,9 +8,9 @@ import { type ClientHello, connectSocket, type DaemonReply, readFirstLine, write
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { byteLen, chunkMarkdown, formatMemories, htmlToMarkdown, isBlockedIp, MAX_CHUNK_BYTES, RECALL_MAX_BYTES, SNIPPET_BYTES } from "@agungkes/sieve-core";
+import { byteLen, chunkMarkdown, formatMemories, htmlToMarkdown, isBlockedIp, makeSnippet, MAX_CHUNK_BYTES, RECALL_MAX_BYTES, SNIPPET_BYTES, snippetTerms } from "@agungkes/sieve-core";
 import { getStats, openDb, recordSavings } from "../src/db/client";
-import { indexContent, search } from "../src/db/fts";
+import { forgetSources, indexContent, indexContentInPieces, search, searchMany, sourceIdOf } from "../src/db/fts";
 import { memoryId, recallMemories, upsertMemory } from "../src/db/memory";
 import type { SyncEvent } from "@agungkes/sieve-core";
 import { createCloudAdapter } from "../src/sync/adapter";
@@ -92,6 +92,53 @@ describe("fts", () => {
     expect(search(db, "logging", { sourceIds: [other.sourceId] })).toHaveLength(1);
     expect(indexContent(db, "Unrelated text about logging in later.", { label: "dup", kind: "text" }).reused).toBe(true);
     expect(() => search(db, 'NEAR( "unbalanced * OR')).not.toThrow();
+  });
+
+  test("searchMany leaves out chunks an earlier query already returned", () => {
+    const out = searchMany(db, ["login tokens", "login handler"]);
+    expect(out.match(new RegExp(doc.sourceId, "g"))).toHaveLength(1);
+    expect(out).toContain('## "login handler": only hits already shown above');
+  });
+
+  test("forgetSources removes sources but keeps memories", () => {
+    const junk = indexContent(db, "jira dump forgetme", { label: "jira", kind: "exec" });
+    upsertMemory(db, { key: "keepme", content: "kept", tags: [], scope: "local" });
+    const mem = memoryId("keepme");
+    expect(forgetSources(db, [junk.sourceId, mem, "src_nope"])).toEqual({ removed: [junk.sourceId], missing: ["src_nope"], memories: [mem] });
+    expect(search(db, "forgetme")).toHaveLength(0);
+    expect(search(db, "keepme")).toHaveLength(1);
+  });
+
+  test("indexContentInPieces finishes a source that a killed run left pending", () => {
+    const text = Array.from({ length: 300 }, (_, i) => `## part ${i}\n${"word ".repeat(200)}piecetoken${i}`).join("\n\n");
+    const id = sourceIdOf(text);
+    let calls = 0;
+    const killAtThird = () => {
+      if (++calls === 3) throw new Error("killed");
+    };
+    expect(() => indexContentInPieces(db, text, { label: "big", kind: "session" }, killAtThird, 10)).toThrow("killed");
+    expect(db.query<{ kind: string }, [string]>("SELECT kind FROM sources WHERE id = ?").get(id)).toEqual({ kind: "pending" });
+    indexContentInPieces(db, text, { label: "big", kind: "session" }, () => {}, 10);
+    const row = db
+      .query<{ kind: string; chunk_count: number; n: number }, [string, string]>(
+        "SELECT kind, chunk_count, (SELECT count(*) FROM chunks WHERE source_id = ?) AS n FROM sources WHERE id = ?",
+      )
+      .get(id, id)!;
+    expect(row.kind).toBe("session");
+    expect(row.n).toBe(row.chunk_count);
+    expect(row.n).toBeGreaterThan(20);
+    expect(search(db, "piecetoken299")[0]?.sourceId).toBe(id);
+  });
+
+  test("snippets stay on the match with length-changing case and astral characters", () => {
+    expect(makeSnippet("İ".repeat(300) + " needle tail", snippetTerms("needle"))).toContain("needle");
+    expect(makeSnippet("İ".repeat(300) + " NEEDLE tail", snippetTerms("needle"))).toContain("NEEDLE");
+    // A query holding İ: lowercasing it first would turn it into i + U+0307, which no longer matches the text.
+    expect(makeSnippet("x".repeat(300) + " İstanbul tail", snippetTerms("İstanbul"))).toStartWith("...x");
+    const astral = makeSnippet("𐐨".repeat(150) + " needle", snippetTerms("needle"));
+    expect(astral).toStartWith("...𐐨");
+    expect(astral.isWellFormed()).toBe(true);
+    expect(makeSnippet("a.b (x) needle", snippetTerms("a.b (x)"))).toStartWith("a.b (x)");
   });
 
   test("snippets are capped", () => {
@@ -289,7 +336,7 @@ describe("cloud sync", () => {
   });
 });
 
-const TOOLS = ["sieve_batch", "sieve_discover", "sieve_execute", "sieve_index", "sieve_recall", "sieve_remember", "sieve_resume", "sieve_search", "sieve_stats", "sieve_upgrade"];
+const TOOLS = ["sieve_batch", "sieve_discover", "sieve_execute", "sieve_forget", "sieve_index", "sieve_recall", "sieve_remember", "sieve_resume", "sieve_search", "sieve_stats", "sieve_upgrade"];
 const ENTRY = join(import.meta.dir, "../src/index.ts");
 
 async function mcpClient(env: Record<string, string>) {

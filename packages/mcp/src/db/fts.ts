@@ -4,6 +4,7 @@ import {
   byteLen,
   type Chunk,
   chunkMarkdown,
+  formatHits,
   ftsQuery,
   fuseRanked,
   type Hit,
@@ -21,8 +22,11 @@ export interface IndexResult {
   reused: boolean;
 }
 
+/** Ids are content hashes, so a caller can name a source before it is indexed. */
+export const sourceIdOf = (content: string): string => `src_${sha256(content).slice(0, 12)}`;
+
 export function indexContent(db: Database, content: string, opts: { label: string; kind: string }): IndexResult {
-  const sourceId = `src_${sha256(content).slice(0, 12)}`;
+  const sourceId = sourceIdOf(content);
   const existing = db
     .query<{ label: string; chunk_count: number; bytes: number }, [string]>(
       "SELECT label, chunk_count, bytes FROM sources WHERE id = ?",
@@ -50,6 +54,39 @@ function writeSource(db: Database, id: string, opts: { label: string; kind: stri
     const ins = db.prepare("INSERT INTO chunks (source_id, ord, heading, content) VALUES (?, ?, ?, ?)");
     chunks.forEach((c, i) => ins.run(id, i, c.heading, c.content));
   })();
+}
+
+/** Kind of a source whose chunks are still being written by indexContentInPieces. */
+export const PENDING_KIND = "pending";
+
+/**
+ * indexContent for big content in the background: commits every `piece` chunks and calls `between` before each, so
+ * other writers (hooks wait at most 250 ms for the lock) get in. The source has kind "pending" until the last piece
+ * lands; a rerun after a kill starts that source over.
+ */
+export function indexContentInPieces(db: Database, content: string, opts: { label: string; kind: string }, between: () => void, piece = 64): void {
+  const id = sourceIdOf(content);
+  const kind = db.query<{ kind: string }, [string]>("SELECT kind FROM sources WHERE id = ?").get(id)?.kind;
+  if (kind !== undefined && kind !== PENDING_KIND) return;
+  const chunks = chunkMarkdown(content);
+  db.transaction(() => {
+    db.run("DELETE FROM chunks WHERE source_id = ?", [id]);
+    db.run("DELETE FROM sources WHERE id = ?", [id]);
+    db.run("INSERT INTO sources (id, label, kind, bytes, chunk_count, created_at) VALUES (?, ?, ?, ?, ?, ?)", [
+      id,
+      opts.label,
+      PENDING_KIND,
+      byteLen(content),
+      chunks.length,
+      Date.now(),
+    ]);
+  })();
+  const ins = db.prepare("INSERT INTO chunks (source_id, ord, heading, content) VALUES (?, ?, ?, ?)");
+  for (let i = 0; i < chunks.length; i += piece) {
+    between();
+    db.transaction(() => chunks.slice(i, i + piece).forEach((c, j) => ins.run(id, i + j, c.heading, c.content)))();
+  }
+  db.run("UPDATE sources SET kind = ? WHERE id = ?", [opts.kind, id]);
 }
 
 /** Re-chunks `content` under a fixed id, dropping the previous chunks (the delete trigger keeps FTS in sync). */
@@ -90,7 +127,7 @@ export function search(
   db: Database,
   query: string,
   opts: { sourceIds?: string[]; kinds?: string[]; limit?: number } = {},
-): Hit[] {
+): Array<Hit & { chunkId: number }> {
   const limit = opts.limit ?? 5;
   const candidates = Math.max(20, limit * 4);
   const placeholders = (n: number) => Array(n).fill("?").join(",");
@@ -131,12 +168,47 @@ export function search(
 
   const terms = snippetTerms(query);
   return results.map(({ row, score }) => ({
+    chunkId: row.id,
     sourceId: row.source_id,
     label: row.label,
     heading: row.heading,
     snippet: makeSnippet(row.content, terms),
     score,
   }));
+}
+
+/** Formatted hits for each query; a chunk already shown for an earlier query is replaced by the next best one. */
+export function searchMany(db: Database, queries: string[], opts: { sourceIds?: string[]; limit?: number } = {}): string {
+  const limit = opts.limit ?? 5;
+  const seen = new Set<number>();
+  return queries
+    .map((q) => {
+      const hits = search(db, q, { ...opts, limit: limit + seen.size });
+      const fresh = hits.filter((h) => !seen.has(h.chunkId)).slice(0, limit);
+      const repeated = hits.slice(0, limit).filter((h) => seen.has(h.chunkId)).length;
+      for (const h of fresh) seen.add(h.chunkId);
+      if (!fresh.length && repeated) return `## "${q}": only hits already shown above`;
+      return formatHits(q, fresh) + (repeated ? `\n(${repeated} hits already shown above left out)` : "");
+    })
+    .join("\n\n");
+}
+
+/** Removes indexed sources (the delete trigger keeps FTS in sync). Memories are refused: they live in the memories table and sync. */
+export function forgetSources(db: Database, ids: string[]): { removed: string[]; missing: string[]; memories: string[] } {
+  const result = { removed: [] as string[], missing: [] as string[], memories: [] as string[] };
+  db.transaction(() => {
+    for (const id of ids) {
+      const kind = db.query<{ kind: string }, [string]>("SELECT kind FROM sources WHERE id = ?").get(id)?.kind;
+      if (kind === undefined) result.missing.push(id);
+      else if (kind === "memory") result.memories.push(id);
+      else {
+        db.run("DELETE FROM chunks WHERE source_id = ?", [id]);
+        db.run("DELETE FROM sources WHERE id = ?", [id]);
+        result.removed.push(id);
+      }
+    }
+  })();
+  return result;
 }
 
 export { formatHits, type Hit, SNIPPET_BYTES } from "@agungkes/sieve-core";

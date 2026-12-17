@@ -44,7 +44,7 @@ export interface Check {
 // import.meta.main and node:sqlite with FTS5 need Node 24.2; Bun 1.2 added node:sqlite.
 const MIN_NODE = [24, 2, 0];
 const MIN_BUN = [1, 2, 0];
-const LOCAL_TOOLS = 10;
+const LOCAL_TOOLS = 11;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 let projectRoot = "";
 /** Project-relative when inside the project, ~-relative under home, absolute otherwise. */
