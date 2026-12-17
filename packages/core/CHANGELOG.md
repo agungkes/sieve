@@ -1,5 +1,11 @@
 # @agungkes/sieve-core
 
+## 0.3.0
+
+### Patch Changes
+
+- b7e894c: Search snippets stay centered on the match when the text or the query contains characters whose lower case has a different length (such as Turkish `İ`), and never start in the middle of an emoji or other character outside the Basic Multilingual Plane.
+
 ## 0.2.2
 
 No changes in this release.

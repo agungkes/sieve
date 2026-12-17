@@ -1,5 +1,18 @@
 # @agungkes/sieve
 
+## 0.3.0
+
+### Minor Changes
+
+- 17a71c2: Digests of large output now end with the test runner's summary lines (such as `5 failed`), merge error lines that differ only in paths or numbers, and fold Playwright attachment blocks to one line. `sieve_search` with several queries no longer repeats a chunk an earlier query returned. The new `sieve_forget` tool removes indexed sources by id, and `SIEVE_ALLOW_HOSTS` lets the hook pass `curl`/`wget` to listed hosts.
+- 2de0701: `sieve link` knows cloud workspaces. When it creates a project and you are in a team's workspace, it asks whether the project goes there or in your personal workspace; `--workspace NAME` answers in advance and is needed in scripts. Older versions keep working and always create in the personal workspace.
+
+### Patch Changes
+
+- 90c5a8a: The minute-by-minute cloud usage report and `sieve_resume` with a session id prefix no longer scan the whole session journal, so a long journal no longer stalls the background server for a fraction of a second each minute.
+- 2381b52: The session hook no longer runs into Claude Code's 5 second hook limit on very large command output: output over 1 MB is indexed by a background process after the hook returns, and the journal event is saved first, so a killed hook no longer drops it. Looking up a command's last run (for the large-output check) and the previous session no longer scan the whole journal.
+- b7e894c: Search snippets stay centered on the match when the text or the query contains characters whose lower case has a different length (such as Turkish `İ`), and never start in the middle of an emoji or other character outside the Basic Multilingual Plane.
+
 ## 0.2.2
 
 ### Patch Changes
